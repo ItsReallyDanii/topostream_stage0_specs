@@ -38,5 +38,8 @@ jobs:
       - name: Run test suite
         run: make test
 
-      - name: Run frozen benchmark check
-        run: make benchmark-check
+      - name: Run frozen benchmark verification
+        # Cross-platform CI verifies frozen manifest hashes, schema invariants,
+        # and live rerun counts/scalars via pytest (make benchmark-check asserts
+        # same-machine byte-identical float64 hashes per benchmarks/stage1_xy_single_sweep/README.md).
+        run: python -m pytest tests/test_benchmark_stage1.py -v

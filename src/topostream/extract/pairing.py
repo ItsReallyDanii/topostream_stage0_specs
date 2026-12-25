@@ -31,6 +31,7 @@ _INF_COST = 1e9
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def pair_vortices(
     vortices: list[dict],
     antivortices: list[dict],
@@ -86,7 +87,11 @@ def pair_vortices(
         for j, a_tok in enumerate(antivortices):
             a = a_tok["vortex"]
             cost[i, j] = _minimum_image_distance(
-                v["x"], v["y"], a["x"], a["y"], L,
+                v["x"],
+                v["y"],
+                a["x"],
+                a["y"],
+                L,
             )
 
     # ----- step 2: mask beyond r_max (SPEC_ALGORITHMS §2.2) -----
@@ -101,7 +106,7 @@ def pair_vortices(
     matched_a: set[int] = set()
     pairs: list[dict] = []
 
-    for i, j in zip(row_ind, col_ind):
+    for i, j in zip(row_ind, col_ind, strict=True):
         if cost_masked[i, j] >= _INF_COST:
             # Assigned but penalised → treat as unmatched (SPEC_ALGORITHMS §2.4)
             continue
@@ -110,7 +115,7 @@ def pair_vortices(
         pair_token = _make_pair_token(
             vortex_id=v_id,
             antivortex_id=a_id,
-            separation_r=float(cost[i, j]),   # true distance, not masked
+            separation_r=float(cost[i, j]),  # true distance, not masked
             r_max_used=float(r_max),
             provenance=provenance,
         )
@@ -137,7 +142,11 @@ def pair_vortices(
     logger.debug(
         "pair_vortices: %d vortices, %d antivortices → %d pairs "
         "(f_paired=%.3f, r_max=%.2f).",
-        n_v, n_a, len(pairs), f_paired, r_max,
+        n_v,
+        n_a,
+        len(pairs),
+        f_paired,
+        r_max,
     )
 
     return {
@@ -152,14 +161,19 @@ def pair_vortices(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+
 def _minimum_image_distance(
-    px: float, py: float, qx: float, qy: float, L: int,
+    px: float,
+    py: float,
+    qx: float,
+    qy: float,
+    L: int,
 ) -> float:
     """Minimum-image pair separation on an L×L PBC lattice (SPEC_FORMULAE §5).
 
-        r_x = min(|px − qx|, L − |px − qx|)
-        r_y = min(|py − qy|, L − |py − qy|)
-        r   = sqrt(r_x² + r_y²)
+    r_x = min(|px − qx|, L − |px − qx|)
+    r_y = min(|py − qy|, L − |py − qy|)
+    r   = sqrt(r_x² + r_y²)
     """
     dx = abs(px - qx)
     dy = abs(py - qy)

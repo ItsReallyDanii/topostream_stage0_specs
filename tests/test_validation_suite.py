@@ -32,11 +32,9 @@ import jsonschema
 import numpy as np
 import pytest
 
-from topostream.simulate.xy_numba import run_xy
-from topostream.extract.vortices import extract_vortices, _wrap
 from topostream.extract.pairing import pair_vortices
-from topostream.metrics.helicity import compute_helicity
-from topostream.metrics.clock import compute_psi6, compute_angle_histogram
+from topostream.extract.vortices import extract_vortices
+from topostream.simulate.xy_numba import run_xy
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -55,14 +53,19 @@ def _validate(token: dict) -> None:
 
 def _prov(L: int = 32, T: float = 0.5, seed: int = 42, sweep_index: int = 0) -> dict:
     return {
-        "model": "XY", "L": L, "T": T, "seed": seed,
-        "sweep_index": sweep_index, "schema_version": "1.1.0",
+        "model": "XY",
+        "L": L,
+        "T": T,
+        "seed": seed,
+        "sweep_index": sweep_index,
+        "schema_version": "1.1.0",
     }
 
 
 # ===================================================================
 # §1 — Toy configuration tests
 # ===================================================================
+
 
 class TestToyConfigs:
     """SPEC_VALIDATION §1: single vortex, antivortex, bound pair, uniform."""
@@ -86,7 +89,8 @@ class TestToyConfigs:
         tokens = extract_vortices(theta, _prov(L=L))
         cx, cy = L / 2, L / 2
         central = [
-            t for t in tokens
+            t
+            for t in tokens
             if t["vortex"]["charge"] == +1
             and math.hypot(t["vortex"]["x"] - cx, t["vortex"]["y"] - cy) < 4.0
         ]
@@ -99,7 +103,8 @@ class TestToyConfigs:
         tokens = extract_vortices(theta, _prov(L=L))
         cx, cy = L / 2, L / 2
         central = [
-            t for t in tokens
+            t
+            for t in tokens
             if t["vortex"]["charge"] == -1
             and math.hypot(t["vortex"]["x"] - cx, t["vortex"]["y"] - cy) < 4.0
         ]
@@ -131,6 +136,7 @@ class TestToyConfigs:
 # ===================================================================
 # §2 — Null tests
 # ===================================================================
+
 
 class TestNullTests:
     """SPEC_VALIDATION §2: random field density and pairing symmetry."""
@@ -169,15 +175,16 @@ class TestNullTests:
 
         # Check 1: high defect count (density ≈ 0.3 per plaquette per charge)
         assert len(vortices) > L * L // 8, (
-            f"Expected > {L*L//8} vortices, got {len(vortices)}"
+            f"Expected > {L * L // 8} vortices, got {len(vortices)}"
         )
         assert len(antivortices) > L * L // 8, (
-            f"Expected > {L*L//8} antivortices, got {len(antivortices)}"
+            f"Expected > {L * L // 8} antivortices, got {len(antivortices)}"
         )
 
         # Check 2: at sub-plaquette r_max, nothing pairs
-        result_tight = pair_vortices(vortices, antivortices, L,
-                                     r_max=0.5, provenance=prov)
+        result_tight = pair_vortices(
+            vortices, antivortices, L, r_max=0.5, provenance=prov
+        )
         assert result_tight["f_paired"] == 0.0, (
             f"f_paired={result_tight['f_paired']:.3f} at r_max=0.5; "
             "expected 0 (sub-plaquette scale)."
@@ -190,10 +197,17 @@ class TestNullTests:
 
         def _tok(vid, x, y, charge):
             return {
-                "schema_version": "1.1.0", "token_type": "vortex",
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
                 "provenance": prov,
-                "vortex": {"id": vid, "x": x, "y": y, "charge": charge,
-                           "strength": 1.0, "confidence": 1.0},
+                "vortex": {
+                    "id": vid,
+                    "x": x,
+                    "y": y,
+                    "charge": charge,
+                    "strength": 1.0,
+                    "confidence": 1.0,
+                },
             }
 
         vortices, antivortices = [], []
@@ -212,16 +226,15 @@ class TestNullTests:
 # §3 — Finite-size scaling gate
 # ===================================================================
 
+
 class TestFiniteSizeScaling:
     """SPEC_VALIDATION §3: Υ ordering for at least two L values."""
 
     @pytest.mark.parametrize("L", [8, 16])
     def test_helicity_cold_exceeds_hot(self, L):
         """Υ(T=0.6) > Υ(T=1.2) for each L."""
-        r_cold = run_xy(L=L, T=0.6, N_equil=500, N_meas=500,
-                        N_thin=50, seed=42)
-        r_hot = run_xy(L=L, T=1.2, N_equil=500, N_meas=500,
-                       N_thin=50, seed=42)
+        r_cold = run_xy(L=L, T=0.6, N_equil=500, N_meas=500, N_thin=50, seed=42)
+        r_hot = run_xy(L=L, T=1.2, N_equil=500, N_meas=500, N_thin=50, seed=42)
         assert r_cold["helicity"] > r_hot["helicity"], (
             f"L={L}: Υ(0.6)={r_cold['helicity']:.4f} "
             f"should exceed Υ(1.2)={r_hot['helicity']:.4f}"
@@ -245,12 +258,12 @@ class TestFiniteSizeScaling:
 # §4 — Noise robustness (spin perturbation)
 # ===================================================================
 
+
 class TestNoiseRobustness:
     """SPEC_VALIDATION §4.1: perturb cold config, check count stability."""
 
     def _cold_config(self, L=16, seed=42):
-        result = run_xy(L=L, T=0.3, N_equil=300, N_meas=100,
-                        N_thin=50, seed=seed)
+        result = run_xy(L=L, T=0.3, N_equil=300, N_meas=100, N_thin=50, seed=seed)
         return result["configs"][-1]
 
     def test_sigma_005(self):
@@ -290,14 +303,14 @@ class TestNoiseRobustness:
 # §5 — Schema consistency
 # ===================================================================
 
+
 class TestSchemaConsistency:
     """SPEC_VALIDATION §5: every token from full pipeline validates."""
 
     def test_full_pipeline_tokens_valid(self):
         L = 16
         T = 0.8
-        result = run_xy(L=L, T=T, N_equil=100, N_meas=200,
-                        N_thin=50, seed=42)
+        result = run_xy(L=L, T=T, N_equil=100, N_meas=200, N_thin=50, seed=42)
         cfg = result["configs"][-1]
         prov = _prov(L=L, T=T)
         vtokens = extract_vortices(cfg, prov)
@@ -316,7 +329,7 @@ class TestSchemaConsistency:
         prov = _prov(L=L, T=1.0)
         theta = np.zeros((L, L), dtype=np.float64)
         theta[L // 2, L // 2] = np.pi  # force at least some structure
-        tokens = extract_vortices(theta, prov)
+        extract_vortices(theta, prov)
         # Even for empty token list, provenance is tested on nonempty
         rng = np.random.default_rng(42)
         theta2 = rng.uniform(-np.pi, np.pi, size=(L, L))
@@ -330,14 +343,14 @@ class TestSchemaConsistency:
 # §6 — r_max sensitivity
 # ===================================================================
 
+
 class TestRmaxSensitivity:
     """SPEC_VALIDATION §6: f_paired monotonic across r_max sweep."""
 
     @pytest.mark.parametrize("T", [0.5, 0.7, 0.9, 1.1, 1.3])
     def test_monotonicity(self, T):
         L = 16
-        result = run_xy(L=L, T=T, N_equil=200, N_meas=100,
-                        N_thin=50, seed=42)
+        result = run_xy(L=L, T=T, N_equil=200, N_meas=100, N_thin=50, seed=42)
         cfg = result["configs"][-1]
         prov = _prov(L=L, T=T)
         tokens = extract_vortices(cfg, prov)

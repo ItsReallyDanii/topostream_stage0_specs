@@ -19,27 +19,25 @@ Run with:
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
-from pathlib import Path
 
+import jsonschema
 import numpy as np
 import pytest
 
 from topostream.cli import (
+    _build_parser,
     _load_config,
+    _make_provenance,
     _make_T_list,
     _parse_r_max,
     _run_single_sweep,
-    _make_provenance,
-    _build_parser,
 )
 from topostream.io.schema_validate import validate_token, validate_tokens
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def tmp_output(tmp_path):
@@ -53,6 +51,7 @@ def tmp_output(tmp_path):
 def config_path(tmp_path):
     """Write a minimal test config and return its path."""
     import yaml
+
     cfg = {
         "schema_version": "1.1.0",
         "models": ["XY"],
@@ -75,6 +74,7 @@ def config_path(tmp_path):
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
+
 
 class TestConfig:
     def test_load_default_config(self):
@@ -100,14 +100,21 @@ class TestConfig:
 # Single sweep
 # ---------------------------------------------------------------------------
 
+
 class TestSingleSweep:
     """Run one (L,T,seed) through the full pipeline."""
 
     def test_produces_tokens(self, tmp_output):
         tokens = _run_single_sweep(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=tmp_output,
+            model="XY",
+            L=8,
+            T=0.9,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=tmp_output,
         )
         assert isinstance(tokens, list)
         # Should have at least some tokens (vortex + pair)
@@ -115,9 +122,15 @@ class TestSingleSweep:
 
     def test_writes_npy(self, tmp_output):
         _run_single_sweep(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=tmp_output,
+            model="XY",
+            L=8,
+            T=0.9,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=tmp_output,
         )
         npy_files = list(tmp_output.glob("sim_*.npy"))
         assert len(npy_files) == 1
@@ -126,18 +139,30 @@ class TestSingleSweep:
 
     def test_writes_jsonl(self, tmp_output):
         _run_single_sweep(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=tmp_output,
+            model="XY",
+            L=8,
+            T=0.9,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=tmp_output,
         )
         jsonl_files = list(tmp_output.glob("tokens_*.jsonl"))
         assert len(jsonl_files) == 1
 
     def test_writes_summary(self, tmp_output):
         _run_single_sweep(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=tmp_output,
+            model="XY",
+            L=8,
+            T=0.9,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=tmp_output,
         )
         summary_files = list(tmp_output.glob("summary_*.json"))
         assert len(summary_files) == 1
@@ -157,9 +182,15 @@ class TestSingleSweep:
     def test_all_tokens_schema_valid(self, tmp_output):
         """CRITICAL: every token must pass schema validation."""
         tokens = _run_single_sweep(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=tmp_output,
+            model="XY",
+            L=8,
+            T=0.9,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=tmp_output,
         )
         errors = validate_tokens(tokens)
         assert errors == [], f"Schema errors: {errors}"
@@ -169,25 +200,34 @@ class TestSingleSweep:
 # Schema validation helper
 # ---------------------------------------------------------------------------
 
+
 class TestSchemaValidateHelper:
     def test_valid_vortex_token(self):
         tok = {
             "schema_version": "1.1.0",
             "token_type": "vortex",
             "provenance": {
-                "model": "XY", "L": 16, "T": 0.5,
-                "seed": 42, "sweep_index": 0, "schema_version": "1.1.0",
+                "model": "XY",
+                "L": 16,
+                "T": 0.5,
+                "seed": 42,
+                "sweep_index": 0,
+                "schema_version": "1.1.0",
             },
             "vortex": {
-                "id": "v_0", "x": 5.0, "y": 5.0,
-                "charge": 1, "strength": 1.0, "confidence": 0.9,
+                "id": "v_0",
+                "x": 5.0,
+                "y": 5.0,
+                "charge": 1,
+                "strength": 1.0,
+                "confidence": 0.9,
             },
         }
         validate_token(tok)  # Should not raise
 
     def test_invalid_token_raises(self):
         tok = {"bad": "token"}
-        with pytest.raises(Exception):
+        with pytest.raises(jsonschema.ValidationError):
             validate_token(tok)
 
     def test_validate_tokens_returns_errors(self):
@@ -195,12 +235,20 @@ class TestSchemaValidateHelper:
             "schema_version": "1.1.0",
             "token_type": "vortex",
             "provenance": {
-                "model": "XY", "L": 16, "T": 0.5,
-                "seed": 42, "sweep_index": 0, "schema_version": "1.1.0",
+                "model": "XY",
+                "L": 16,
+                "T": 0.5,
+                "seed": 42,
+                "sweep_index": 0,
+                "schema_version": "1.1.0",
             },
             "vortex": {
-                "id": "v_0", "x": 5.0, "y": 5.0,
-                "charge": 1, "strength": 1.0, "confidence": 0.9,
+                "id": "v_0",
+                "x": 5.0,
+                "y": 5.0,
+                "charge": 1,
+                "strength": 1.0,
+                "confidence": 0.9,
             },
         }
         bad = {"bad": "token"}
@@ -212,6 +260,7 @@ class TestSchemaValidateHelper:
 # Determinism
 # ---------------------------------------------------------------------------
 
+
 class TestDeterminism:
     def test_same_config_same_output(self, tmp_path):
         d1 = tmp_path / "r1"
@@ -219,22 +268,28 @@ class TestDeterminism:
         d2 = tmp_path / "r2"
         d2.mkdir()
 
-        kwargs = dict(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0,
-        )
+        kwargs = {
+            "model": "XY",
+            "L": 8,
+            "T": 0.9,
+            "seed": 42,
+            "N_equil": 50,
+            "N_meas": 100,
+            "N_thin": 50,
+            "r_max": 2.0,
+        }
         t1 = _run_single_sweep(**kwargs, output_dir=d1)
         t2 = _run_single_sweep(**kwargs, output_dir=d2)
 
         assert len(t1) == len(t2)
-        for a, b in zip(t1, t2):
+        for a, b in zip(t1, t2, strict=True):
             assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
 # ---------------------------------------------------------------------------
 # Provenance
 # ---------------------------------------------------------------------------
+
 
 class TestProvenance:
     def test_provenance_has_required_fields(self):
@@ -253,6 +308,7 @@ class TestProvenance:
 # CLI parser
 # ---------------------------------------------------------------------------
 
+
 class TestCLIParser:
     def test_reproduce_args(self):
         parser = _build_parser()
@@ -262,8 +318,9 @@ class TestCLIParser:
 
     def test_sweep_args(self):
         parser = _build_parser()
-        args = parser.parse_args(["sweep", "--model", "XY", "--L", "16",
-                                  "--T", "0.9", "--seed", "42"])
+        args = parser.parse_args(
+            ["sweep", "--model", "XY", "--L", "16", "--T", "0.9", "--seed", "42"]
+        )
         assert args.command == "sweep"
         assert args.L == 16
         assert args.T == pytest.approx(0.9)
@@ -275,8 +332,9 @@ class TestCLIParser:
 
     def test_plot_args(self):
         parser = _build_parser()
-        args = parser.parse_args(["plot", "--results-dir", "results/",
-                                  "--output", "figures/"])
+        args = parser.parse_args(
+            ["plot", "--results-dir", "results/", "--output", "figures/"]
+        )
         assert args.command == "plot"
         assert args.output == "figures/"
 
@@ -285,6 +343,7 @@ class TestCLIParser:
 # sweep_delta tokens
 # ---------------------------------------------------------------------------
 
+
 class TestSweepDelta:
     def test_delta_tokens_valid(self, tmp_path):
         """Run two consecutive sweeps and verify delta tokens validate."""
@@ -292,10 +351,15 @@ class TestSweepDelta:
 
         d = tmp_path / "r"
         d.mkdir()
-        kwargs = dict(
-            model="XY", L=8, seed=42,
-            N_equil=50, N_meas=100, N_thin=50, r_max=2.0,
-        )
+        kwargs = {
+            "model": "XY",
+            "L": 8,
+            "seed": 42,
+            "N_equil": 50,
+            "N_meas": 100,
+            "N_thin": 50,
+            "r_max": 2.0,
+        }
 
         t1 = _run_single_sweep(T=0.7, output_dir=d, **kwargs)
         t2 = _run_single_sweep(T=0.9, output_dir=d, **kwargs)
@@ -304,8 +368,7 @@ class TestSweepDelta:
         s2 = _extract_sweep_state(t2, 8)
 
         prov = _make_provenance("XY", 8, 0.9, 42, 1)
-        deltas = _make_sweep_deltas(s1, s2, T_from=0.7, T_to=0.9,
-                                     provenance=prov)
+        deltas = _make_sweep_deltas(s1, s2, T_from=0.7, T_to=0.9, provenance=prov)
         assert len(deltas) == 4  # 4 delta_types
         for d_tok in deltas:
             validate_token(d_tok)
@@ -316,6 +379,7 @@ class TestSweepDelta:
 # Summary contract: model-aware primary order parameter
 # ---------------------------------------------------------------------------
 
+
 class TestSummaryContract:
     """Verify that summaries are model-aware and honest."""
 
@@ -324,9 +388,15 @@ class TestSummaryContract:
         out = tmp_path / "r"
         out.mkdir()
         _run_single_sweep(
-            model="XY", L=8, T=0.9, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=out,
+            model="XY",
+            L=8,
+            T=0.9,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=out,
         )
         sf = next(out.glob("summary_XY_*.json"))
         s = json.loads(sf.read_text())
@@ -343,9 +413,15 @@ class TestSummaryContract:
         out = tmp_path / "r"
         out.mkdir()
         _run_single_sweep(
-            model="clock6", L=8, T=0.5, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=out,
+            model="clock6",
+            L=8,
+            T=0.5,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=out,
         )
         sf = next(out.glob("summary_clock6_*.json"))
         s = json.loads(sf.read_text())
@@ -365,9 +441,15 @@ class TestSummaryContract:
         out.mkdir()
         # Run at high T (disordered) — should still be >= 1/6
         _run_single_sweep(
-            model="clock6", L=8, T=2.0, seed=99,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=out,
+            model="clock6",
+            L=8,
+            T=2.0,
+            seed=99,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=out,
         )
         sf = next(out.glob("summary_clock6_*.json"))
         s = json.loads(sf.read_text())
@@ -382,9 +464,15 @@ class TestSummaryContract:
         out = tmp_path / "r"
         out.mkdir()
         _run_single_sweep(
-            model="clock6", L=8, T=0.5, seed=42,
-            N_equil=50, N_meas=100, N_thin=50,
-            r_max=2.0, output_dir=out,
+            model="clock6",
+            L=8,
+            T=0.5,
+            seed=42,
+            N_equil=50,
+            N_meas=100,
+            N_thin=50,
+            r_max=2.0,
+            output_dir=out,
         )
         sf = next(out.glob("summary_clock6_*.json"))
         s = json.loads(sf.read_text())
@@ -400,13 +488,18 @@ class TestSummaryContract:
         it falls back to psi6_mag and does not crash.
         """
         import types
+
         # Craft a minimal summary without primary_order_value to test fallback.
         old_summary = {
-            "model": "XY", "L": 8, "T": 0.9, "seed": 42,
+            "model": "XY",
+            "L": 8,
+            "T": 0.9,
+            "seed": 42,
             "psi6_mag": 0.5,
             # NO primary_order_name / primary_order_value
         }
         from topostream.cli import cmd_plot
+
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         figs_dir = tmp_path / "figs"
@@ -420,6 +513,7 @@ class TestSummaryContract:
         )
         try:
             import matplotlib
+
             matplotlib.use("Agg")
         except ImportError:
             pytest.skip("matplotlib not installed")

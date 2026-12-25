@@ -42,7 +42,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BENCH_DIR = REPO_ROOT / "benchmarks" / "stage1_xy_single_sweep"
-FROZEN_DIR = BENCH_DIR / "frozen"   # committed, read by tests
+FROZEN_DIR = BENCH_DIR / "frozen"  # committed, read by tests
 MANIFEST_PATH = BENCH_DIR / "manifest.json"
 SCHEMA_PATH = REPO_ROOT / "schemas" / "topology_event_stream.schema.json"
 
@@ -59,6 +59,7 @@ PARAMS = _MANIFEST["parameters"]
 # Shared: run the benchmark once per test session
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="session")
 def benchmark_outputs() -> dict:
     """Run the benchmark and return the computed dict of hashes and counts.
@@ -67,15 +68,18 @@ def benchmark_outputs() -> dict:
     classes use this fixture.
     """
     import sys
+
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
     from benchmarks.stage1_xy_single_sweep.run_benchmark import run_benchmark
+
     return run_benchmark()
 
 
 # ---------------------------------------------------------------------------
 # TestBenchmarkInvariants
 # ---------------------------------------------------------------------------
+
 
 class TestBenchmarkInvariants:
     """Structural checks that do not depend on exact hash values."""
@@ -98,7 +102,7 @@ class TestBenchmarkInvariants:
     def test_all_tokens_schema_valid(self, benchmark_outputs):
         jsonl_path = BENCH_DIR / _MANIFEST["artifacts"]["tokens_jsonl"]
         with jsonl_path.open() as f:
-            for i, line in enumerate(f):
+            for line in f:
                 tok = json.loads(line.strip())
                 jsonschema.validate(tok, _SCHEMA)  # raises on failure
 
@@ -142,20 +146,29 @@ class TestBenchmarkInvariants:
                 tok = json.loads(line.strip())
                 if tok["token_type"] != "vortex":
                     continue
-                assert required.issubset(tok["vortex"].keys()), \
+                assert required.issubset(tok["vortex"].keys()), (
                     f"Missing fields: {required - tok['vortex'].keys()}"
+                )
 
     def test_summary_required_fields(self, benchmark_outputs):
         summary_path = BENCH_DIR / _MANIFEST["artifacts"]["summary_json"]
         with summary_path.open() as f:
             summary = json.load(f)
         required = {
-            "model", "L", "T", "seed",
-            "n_vortices", "n_pairs", "f_paired",
-            "upsilon", "upsilon_err", "r_max_used",
+            "model",
+            "L",
+            "T",
+            "seed",
+            "n_vortices",
+            "n_pairs",
+            "f_paired",
+            "upsilon",
+            "upsilon_err",
+            "r_max_used",
         }
-        assert required.issubset(summary.keys()), \
+        assert required.issubset(summary.keys()), (
             f"Missing summary fields: {required - summary.keys()}"
+        )
 
     def test_summary_f_paired_in_range(self, benchmark_outputs):
         summary_path = BENCH_DIR / _MANIFEST["artifacts"]["summary_json"]
@@ -188,6 +201,7 @@ class TestBenchmarkInvariants:
 # TestBenchmarkHashes
 # ---------------------------------------------------------------------------
 
+
 class TestBenchmarkHashes:
     """Hash checks against frozen manifest.json values.
 
@@ -213,12 +227,20 @@ class TestBenchmarkHashes:
             summary = json.load(f)
         # Exclude r_max_used from canonical hash (not in original summary hash).
         canonical_keys = {
-            "model", "L", "T", "seed",
-            "n_vortices", "n_pairs", "f_paired",
-            "upsilon", "upsilon_err",
+            "model",
+            "L",
+            "T",
+            "seed",
+            "n_vortices",
+            "n_pairs",
+            "f_paired",
+            "upsilon",
+            "upsilon_err",
         }
         canonical = {k: summary[k] for k in sorted(canonical_keys)}
-        return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(
+            json.dumps(canonical, sort_keys=True).encode()
+        ).hexdigest()
 
     def test_spin_config_hash(self, benchmark_outputs):
         actual = self._hash_spin_config()

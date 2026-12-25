@@ -21,10 +21,9 @@ import math
 from pathlib import Path
 
 import jsonschema
-import numpy as np
 import pytest
 
-from topostream.extract.pairing import pair_vortices, _minimum_image_distance
+from topostream.extract.pairing import _minimum_image_distance, pair_vortices
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -77,6 +76,7 @@ def _make_vortex_token(vid: str, x: float, y: float, charge: int = +1) -> dict:
 # SPEC_VALIDATION §2.2 — 10 injected pairs recovered
 # ---------------------------------------------------------------------------
 
+
 class TestInjectedPairs:
     """Inject N=10 pairs at known positions; assert all 10 are recovered
     with separations within ±0.6 of truth and 0 spurious pairs.
@@ -108,15 +108,19 @@ class TestInjectedPairs:
         return vortices, antivortices, true_seps
 
     def test_all_pairs_recovered(self):
-        vortices, antivortices, true_seps = self._build_injected(self.L, self.N_PAIRS)
-        result = pair_vortices(vortices, antivortices, self.L, provenance=_prov(L=self.L))
+        vortices, antivortices, _true_seps = self._build_injected(self.L, self.N_PAIRS)
+        result = pair_vortices(
+            vortices, antivortices, self.L, provenance=_prov(L=self.L)
+        )
         assert len(result["pairs"]) == self.N_PAIRS, (
             f"Expected {self.N_PAIRS} pairs, got {len(result['pairs'])}"
         )
 
     def test_no_spurious_pairs(self):
         vortices, antivortices, _ = self._build_injected(self.L, self.N_PAIRS)
-        result = pair_vortices(vortices, antivortices, self.L, provenance=_prov(L=self.L))
+        result = pair_vortices(
+            vortices, antivortices, self.L, provenance=_prov(L=self.L)
+        )
         # No unmatched ids
         assert result["unmatched_vortex_ids"] == []
         assert result["unmatched_antivortex_ids"] == []
@@ -124,7 +128,9 @@ class TestInjectedPairs:
     def test_separations_within_tolerance(self):
         """Each recovered separation_r must be within ±0.6 of the true value."""
         vortices, antivortices, true_seps = self._build_injected(self.L, self.N_PAIRS)
-        result = pair_vortices(vortices, antivortices, self.L, provenance=_prov(L=self.L))
+        result = pair_vortices(
+            vortices, antivortices, self.L, provenance=_prov(L=self.L)
+        )
         # Build lookup from vortex_id → true sep
         id_to_sep = {f"v{i:03d}": true_seps[i] for i in range(self.N_PAIRS)}
         for ptok in result["pairs"]:
@@ -139,20 +145,25 @@ class TestInjectedPairs:
     def test_f_paired_is_one(self):
         """Equal-count input within r_max → f_paired must be 1.0."""
         vortices, antivortices, _ = self._build_injected(self.L, self.N_PAIRS)
-        result = pair_vortices(vortices, antivortices, self.L, provenance=_prov(L=self.L))
+        result = pair_vortices(
+            vortices, antivortices, self.L, provenance=_prov(L=self.L)
+        )
         assert result["f_paired"] == pytest.approx(1.0), (
             f"f_paired={result['f_paired']:.4f}, expected 1.0"
         )
 
     def test_schema_valid(self):
         vortices, antivortices, _ = self._build_injected(self.L, self.N_PAIRS)
-        result = pair_vortices(vortices, antivortices, self.L, provenance=_prov(L=self.L))
+        result = pair_vortices(
+            vortices, antivortices, self.L, provenance=_prov(L=self.L)
+        )
         _validate_pair_tokens(result["pairs"])
 
 
 # ---------------------------------------------------------------------------
 # Hungarian optimality — not greedy
 # ---------------------------------------------------------------------------
+
 
 class TestHungarianOptimality:
     """Ensure the solver produces the globally optimal matching (not greedy).
@@ -249,6 +260,7 @@ class TestHungarianOptimality:
 # r_max cutoff behaviour
 # ---------------------------------------------------------------------------
 
+
 class TestRmaxCutoff:
     """Test that pairs beyond r_max are treated as unmatched,
     and that r_max_used is recorded in every pair token.
@@ -261,8 +273,9 @@ class TestRmaxCutoff:
         vortices = [_make_vortex_token("vfar", 0.5, 0.5, +1)]
         antivortices = [_make_vortex_token("afar", 10.5, 0.5, -1)]
         # Minimum-image dist = min(10, 32-10) = 10 > r_max=2
-        result = pair_vortices(vortices, antivortices, L, r_max=r_max,
-                               provenance=_prov(L=L))
+        result = pair_vortices(
+            vortices, antivortices, L, r_max=r_max, provenance=_prov(L=L)
+        )
         assert len(result["pairs"]) == 0, "Pair beyond r_max must not be emitted."
         assert "vfar" in result["unmatched_vortex_ids"]
         assert "afar" in result["unmatched_antivortex_ids"]
@@ -273,8 +286,9 @@ class TestRmaxCutoff:
         r_max = 5.0
         vortices = [_make_vortex_token("vnear", 0.5, 0.5, +1)]
         antivortices = [_make_vortex_token("anear", 2.5, 0.5, -1)]
-        result = pair_vortices(vortices, antivortices, L, r_max=r_max,
-                               provenance=_prov(L=L))
+        result = pair_vortices(
+            vortices, antivortices, L, r_max=r_max, provenance=_prov(L=L)
+        )
         assert len(result["pairs"]) == 1
         assert result["f_paired"] == pytest.approx(1.0)
 
@@ -284,8 +298,9 @@ class TestRmaxCutoff:
         r_max = 6.0
         vortices = [_make_vortex_token("v0", 0.5, 0.5, +1)]
         antivortices = [_make_vortex_token("a0", 2.5, 0.5, -1)]
-        result = pair_vortices(vortices, antivortices, L, r_max=r_max,
-                               provenance=_prov(L=L))
+        result = pair_vortices(
+            vortices, antivortices, L, r_max=r_max, provenance=_prov(L=L)
+        )
         for ptok in result["pairs"]:
             assert ptok["pair"]["r_max_used"] == pytest.approx(r_max)
 
@@ -302,6 +317,7 @@ class TestRmaxCutoff:
 # ---------------------------------------------------------------------------
 # r_max sensitivity monotonicity
 # ---------------------------------------------------------------------------
+
 
 class TestRmaxSensitivity:
     """f_paired(r_max=L/8) ≤ f_paired(r_max=L/4) ≤ f_paired(r_max=L/2)
@@ -329,12 +345,12 @@ class TestRmaxSensitivity:
             _make_vortex_token("vf1", 0.5, 25.5, +1),
         ]
         antivortices = [
-            _make_vortex_token("ac0", 2.5, 0.5, -1),   # sep ≈ 2 from vc0
-            _make_vortex_token("ac1", 2.5, 5.5, -1),   # sep ≈ 2 from vc1
+            _make_vortex_token("ac0", 2.5, 0.5, -1),  # sep ≈ 2 from vc0
+            _make_vortex_token("ac1", 2.5, 5.5, -1),  # sep ≈ 2 from vc1
             _make_vortex_token("am0", 6.5, 10.5, -1),  # sep ≈ 6 from vm0
             _make_vortex_token("am1", 6.5, 15.5, -1),  # sep ≈ 6 from vm1
-            _make_vortex_token("af0", 12.5, 20.5, -1), # sep ≈ 12 from vf0
-            _make_vortex_token("af1", 12.5, 25.5, -1), # sep ≈ 12 from vf1
+            _make_vortex_token("af0", 12.5, 20.5, -1),  # sep ≈ 12 from vf0
+            _make_vortex_token("af1", 12.5, 25.5, -1),  # sep ≈ 12 from vf1
         ]
         return vortices, antivortices
 
@@ -343,8 +359,9 @@ class TestRmaxSensitivity:
         rmax_values = [self.L / 8, self.L / 4, self.L / 2]
         f_values = []
         for rm in rmax_values:
-            result = pair_vortices(vortices, antivortices, self.L, r_max=rm,
-                                   provenance=_prov(L=self.L))
+            result = pair_vortices(
+                vortices, antivortices, self.L, r_max=rm, provenance=_prov(L=self.L)
+            )
             f_values.append(result["f_paired"])
 
         assert f_values[0] <= f_values[1] <= f_values[2], (
@@ -355,12 +372,15 @@ class TestRmaxSensitivity:
         """With the mixed config, L/8 < L/4 < L/2 should give strictly
         increasing f_paired (since medium and far pairs get included)."""
         vortices, antivortices = self._build_mixed(self.L)
-        r8 = pair_vortices(vortices, antivortices, self.L, r_max=self.L / 8,
-                           provenance=_prov(L=self.L))
-        r4 = pair_vortices(vortices, antivortices, self.L, r_max=self.L / 4,
-                           provenance=_prov(L=self.L))
-        r2 = pair_vortices(vortices, antivortices, self.L, r_max=self.L / 2,
-                           provenance=_prov(L=self.L))
+        r8 = pair_vortices(
+            vortices, antivortices, self.L, r_max=self.L / 8, provenance=_prov(L=self.L)
+        )
+        r4 = pair_vortices(
+            vortices, antivortices, self.L, r_max=self.L / 4, provenance=_prov(L=self.L)
+        )
+        r2 = pair_vortices(
+            vortices, antivortices, self.L, r_max=self.L / 2, provenance=_prov(L=self.L)
+        )
         assert r8["f_paired"] < r4["f_paired"] < r2["f_paired"], (
             f"Expected strict increase: L/8→{r8['f_paired']:.3f}, "
             f"L/4→{r4['f_paired']:.3f}, L/2→{r2['f_paired']:.3f}"
@@ -370,6 +390,7 @@ class TestRmaxSensitivity:
 # ---------------------------------------------------------------------------
 # Schema validation
 # ---------------------------------------------------------------------------
+
 
 class TestPairSchema:
     """Every emitted pair token must validate against the canonical schema."""
@@ -397,14 +418,20 @@ class TestPairSchema:
         result = pair_vortices(vortices, antivortices, L, provenance=_prov(L=L))
         for ptok in result["pairs"]:
             p = ptok["pair"]
-            for key in ("pair_id", "vortex_id", "antivortex_id",
-                        "separation_r", "r_max_used"):
+            for key in (
+                "pair_id",
+                "vortex_id",
+                "antivortex_id",
+                "separation_r",
+                "r_max_used",
+            ):
                 assert key in p, f"Missing pair field: {key}"
 
 
 # ---------------------------------------------------------------------------
 # Unmatched defects — explicit handling
 # ---------------------------------------------------------------------------
+
 
 class TestUnmatchedDefects:
     """Unmatched defects must be returned explicitly, never dropped."""
@@ -436,8 +463,9 @@ class TestUnmatchedDefects:
 
     def test_empty_vortices(self):
         L = 32
-        result = pair_vortices([], [_make_vortex_token("a0", 0.5, 0.5, -1)], L,
-                               provenance=_prov(L=L))
+        result = pair_vortices(
+            [], [_make_vortex_token("a0", 0.5, 0.5, -1)], L, provenance=_prov(L=L)
+        )
         assert result["pairs"] == []
         assert result["unmatched_vortex_ids"] == []
         assert "a0" in result["unmatched_antivortex_ids"]
@@ -453,6 +481,7 @@ class TestUnmatchedDefects:
 # ---------------------------------------------------------------------------
 # Minimum-image distance
 # ---------------------------------------------------------------------------
+
 
 class TestMinimumImageDistance:
     """Unit tests for the minimum-image separation (SPEC_FORMULAE §5)."""
@@ -490,13 +519,16 @@ class TestMinimumImageDistance:
 # Determinism
 # ---------------------------------------------------------------------------
 
+
 class TestDeterminism:
     """Output must be identical for the same input (no random tie-breaking)."""
 
     def test_repeated_calls_identical(self):
         L = 32
-        vortices = [_make_vortex_token(f"v{i}", 0.5 + 2*i, 0.5, +1) for i in range(5)]
-        antivortices = [_make_vortex_token(f"a{i}", 1.5 + 2*i, 0.5, -1) for i in range(5)]
+        vortices = [_make_vortex_token(f"v{i}", 0.5 + 2 * i, 0.5, +1) for i in range(5)]
+        antivortices = [
+            _make_vortex_token(f"a{i}", 1.5 + 2 * i, 0.5, -1) for i in range(5)
+        ]
         r1 = pair_vortices(vortices, antivortices, L, provenance=_prov(L=L))
         r2 = pair_vortices(vortices, antivortices, L, provenance=_prov(L=L))
         # Same number of pairs

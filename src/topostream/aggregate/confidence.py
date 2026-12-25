@@ -38,6 +38,7 @@ _EPS: float = 1e-12
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def aggregate_results_dir(
     results_dir: str | Path,
     match_tolerance: float = DEFAULT_MATCH_TOLERANCE,
@@ -54,7 +55,8 @@ def aggregate_results_dir(
     """
     results_dir = Path(results_dir)
     token_files = sorted(
-        f for f in results_dir.glob("tokens_*.jsonl")
+        f
+        for f in results_dir.glob("tokens_*.jsonl")
         if not f.name.startswith("tokens_aggregated_")
     )
     if not token_files:
@@ -85,7 +87,10 @@ def aggregate_results_dir(
     for cond_key, seeds_dict in sorted(condition_seeds.items()):
         model, L, T = cond_key
         summary = compute_condition_aggregate(
-            seeds_dict, model=model, L=L, T=T,
+            seeds_dict,
+            model=model,
+            L=L,
+            T=T,
             match_tolerance=match_tolerance,
         )
         results[cond_key] = summary
@@ -154,17 +159,22 @@ def compute_condition_aggregate(
     for seed in seeds:
         for tok in seeds_dict[seed]:
             v = tok["vortex"]
-            all_vortices.append({
-                "x": v["x"],
-                "y": v["y"],
-                "charge": v["charge"],
-                "strength": v["strength"],
-                "seed": seed,
-                "id": v["id"],
-            })
+            all_vortices.append(
+                {
+                    "x": v["x"],
+                    "y": v["y"],
+                    "charge": v["charge"],
+                    "strength": v["strength"],
+                    "seed": seed,
+                    "id": v["id"],
+                }
+            )
 
     consensus = _build_consensus_clusters(
-        all_vortices, L=L, match_tolerance=match_tolerance, N_seeds=N_seeds,
+        all_vortices,
+        L=L,
+        match_tolerance=match_tolerance,
+        N_seeds=N_seeds,
     )
 
     return {
@@ -198,22 +208,31 @@ def compute_per_vortex_confidence(
     for seed in seeds:
         for tok in seeds_dict[seed]:
             v = tok["vortex"]
-            all_vortices.append({
-                "x": v["x"],
-                "y": v["y"],
-                "charge": v["charge"],
-                "strength": v["strength"],
-                "seed": seed,
-                "id": v["id"],
-            })
+            all_vortices.append(
+                {
+                    "x": v["x"],
+                    "y": v["y"],
+                    "charge": v["charge"],
+                    "strength": v["strength"],
+                    "seed": seed,
+                    "id": v["id"],
+                }
+            )
 
     return _build_consensus_clusters(
-        all_vortices, L=L, match_tolerance=match_tolerance, N_seeds=N_seeds,
+        all_vortices,
+        L=L,
+        match_tolerance=match_tolerance,
+        N_seeds=N_seeds,
     )
 
 
 def minimum_image_distance(
-    px: float, py: float, qx: float, qy: float, L: int,
+    px: float,
+    py: float,
+    qx: float,
+    qy: float,
+    L: int,
 ) -> float:
     """Minimum-image pair separation on an L×L PBC lattice (SPEC_FORMULAE §5).
 
@@ -233,6 +252,7 @@ def minimum_image_distance(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
 
 def _build_consensus_clusters(
     all_vortices: list[dict],
@@ -262,9 +282,7 @@ def _build_consensus_clusters(
     clusters: list[dict] = []
 
     for charge_val in [+1, -1]:
-        candidates = [
-            v for v in all_vortices if v["charge"] == charge_val
-        ]
+        candidates = [v for v in all_vortices if v["charge"] == charge_val]
         if not candidates:
             continue
 
@@ -303,15 +321,17 @@ def _build_consensus_clusters(
             mean_x = float(np.mean([m["x"] for m in cluster_members]))
             mean_y = float(np.mean([m["y"] for m in cluster_members]))
 
-            clusters.append({
-                "x": mean_x,
-                "y": mean_y,
-                "charge": charge_val,
-                "strength": mean_strength,
-                "confidence": confidence,
-                "n_detections": len(cluster_members),
-                "detection_seeds": sorted(member_seeds),
-            })
+            clusters.append(
+                {
+                    "x": mean_x,
+                    "y": mean_y,
+                    "charge": charge_val,
+                    "strength": mean_strength,
+                    "confidence": confidence,
+                    "n_detections": len(cluster_members),
+                    "detection_seeds": sorted(member_seeds),
+                }
+            )
 
     return clusters
 
@@ -334,12 +354,15 @@ def _update_token_files(
     model, L, T = cond_key
     consensus = summary["consensus_vortices"]
 
-    for seed, _ in seeds_dict.items():
+    for seed in seeds_dict:
         src_file = results_dir / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
         if not src_file.exists():
             continue
 
-        dst_file = results_dir / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+        dst_file = (
+            results_dir
+            / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+        )
 
         updated_lines: list[str] = []
         with src_file.open() as f:
@@ -351,7 +374,11 @@ def _update_token_files(
                 if tok.get("token_type") == "vortex":
                     v = tok["vortex"]
                     best_conf = _find_best_confidence(
-                        v["x"], v["y"], v["charge"], consensus, L,
+                        v["x"],
+                        v["y"],
+                        v["charge"],
+                        consensus,
+                        L,
                     )
                     tok["vortex"]["confidence"] = best_conf
                 updated_lines.append(json.dumps(tok, default=_json_default))
@@ -362,8 +389,11 @@ def _update_token_files(
 
 
 def _find_best_confidence(
-    x: float, y: float, charge: int,
-    consensus: list[dict], L: int,
+    x: float,
+    y: float,
+    charge: int,
+    consensus: list[dict],
+    L: int,
 ) -> float:
     """Find the consensus cluster closest to (x, y) with matching charge.
 

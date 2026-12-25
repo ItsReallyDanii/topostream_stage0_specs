@@ -22,10 +22,10 @@ import pytest
 
 from topostream.metrics.helicity import compute_helicity, compute_helicity_ensemble
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _uniform_field(L: int = 32, angle: float = 0.0) -> np.ndarray:
     """All spins aligned at the same angle."""
@@ -47,6 +47,7 @@ def _slightly_disordered(L: int = 32, sigma: float = 0.1, seed: int = 42) -> np.
 # ---------------------------------------------------------------------------
 # Finite values / no crash
 # ---------------------------------------------------------------------------
+
 
 class TestHelicityBasic:
     def test_returns_tuple(self):
@@ -83,6 +84,7 @@ class TestHelicityBasic:
 # ---------------------------------------------------------------------------
 # Physical sanity: ordered field → high Υ
 # ---------------------------------------------------------------------------
+
 
 class TestHelicityPhysics:
     def test_uniform_field_high_upsilon(self):
@@ -145,6 +147,7 @@ class TestHelicityPhysics:
 # Determinism
 # ---------------------------------------------------------------------------
 
+
 class TestHelicityDeterminism:
     def test_same_input_same_output(self):
         theta = _random_field(16, seed=99)
@@ -158,10 +161,11 @@ class TestHelicityDeterminism:
 # Ensemble / jackknife
 # ---------------------------------------------------------------------------
 
+
 class TestHelicityEnsemble:
     def test_single_config_zero_err(self):
         theta = _uniform_field(16)
-        mean_val, err = compute_helicity_ensemble([theta], T=1.0)
+        _mean_val, err = compute_helicity_ensemble([theta], T=1.0)
         assert err == pytest.approx(0.0)
 
     def test_multiple_configs_finite_err(self):

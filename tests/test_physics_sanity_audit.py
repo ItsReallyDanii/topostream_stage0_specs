@@ -22,24 +22,22 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
 
+from topostream.extract.vortices import extract_vortices
+from topostream.metrics.clock import compute_psi6
+from topostream.simulate.clock6_numba import run_clock6
+
 # Re-use the audit's diagnostic function with TINY parameters
 from topostream.simulate.xy_numba import run_xy
-from topostream.simulate.clock6_numba import run_clock6
-from topostream.metrics.helicity import compute_helicity
-from topostream.metrics.clock import compute_psi6
-from topostream.extract.vortices import extract_vortices
-
 
 # ---------------------------------------------------------------------------
 # Helpers — micro-audit with small parameters (fast)
 # ---------------------------------------------------------------------------
 
-_FAST_PARAMS = dict(N_equil=200, N_meas=500, N_thin=50, seed=42)
+_FAST_PARAMS = {"N_equil": 200, "N_meas": 500, "N_thin": 50, "seed": 42}
 
 
 def _quick_diag(model: str, L: int, T: float) -> dict:
@@ -50,12 +48,20 @@ def _quick_diag(model: str, L: int, T: float) -> dict:
         result = run_clock6(L=L, T=T, J=1.0, **_FAST_PARAMS)
 
     cfg = result["configs"][-1]
-    prov = {"model": model, "L": L, "T": T, "seed": 42,
-            "sweep_index": 0, "schema_version": "1.1.0"}
+    prov = {
+        "model": model,
+        "L": L,
+        "T": T,
+        "seed": 42,
+        "sweep_index": 0,
+        "schema_version": "1.1.0",
+    }
     vtokens = extract_vortices(cfg, prov)
 
     return {
-        "model": model, "L": L, "T": T,
+        "model": model,
+        "L": L,
+        "T": T,
         "mean_energy": float(np.mean(result["energy_per_spin"])),
         "helicity": result["helicity"],
         "psi6_mag": float(abs(compute_psi6(cfg))),
@@ -67,6 +73,7 @@ def _quick_diag(model: str, L: int, T: float) -> dict:
 # ---------------------------------------------------------------------------
 # 1. Energy finiteness
 # ---------------------------------------------------------------------------
+
 
 class TestEnergyFinite:
     """No NaN / inf in any energy output."""
@@ -84,18 +91,18 @@ class TestEnergyFinite:
 # 2. Helicity finiteness
 # ---------------------------------------------------------------------------
 
+
 class TestHelicityFinite:
     @pytest.mark.parametrize("model", ["XY", "clock6"])
     def test_helicity_finite(self, model: str):
         d = _quick_diag(model, L=8, T=1.0)
-        assert math.isfinite(d["helicity"]), (
-            f"{model}: helicity = {d['helicity']}"
-        )
+        assert math.isfinite(d["helicity"]), f"{model}: helicity = {d['helicity']}"
 
 
 # ---------------------------------------------------------------------------
 # 3. Determinism — same seed → same results
 # ---------------------------------------------------------------------------
+
 
 class TestDeterminism:
     @pytest.mark.parametrize("model", ["XY", "clock6"])
@@ -105,14 +112,14 @@ class TestDeterminism:
         # All numeric fields must match within float tolerance
         for key in ("mean_energy", "helicity", "psi6_mag", "n_vortices", "rho"):
             assert d1[key] == pytest.approx(d2[key], abs=1e-12), (
-                f"{model}: {key} differs between identical runs: "
-                f"{d1[key]} vs {d2[key]}"
+                f"{model}: {key} differs between identical runs: {d1[key]} vs {d2[key]}"
             )
 
 
 # ---------------------------------------------------------------------------
 # 4. XY: Υ(T=0.6) > Υ(T=1.2)
 # ---------------------------------------------------------------------------
+
 
 class TestXYHelicityOrdering:
     def test_helicity_cold_exceeds_hot(self):
@@ -129,6 +136,7 @@ class TestXYHelicityOrdering:
 # 5. Vortex density ordering (weak gate — warn instead of fail if frozen)
 # ---------------------------------------------------------------------------
 
+
 class TestVortexDensityOrdering:
     @pytest.mark.parametrize("model", ["XY", "clock6"])
     def test_rho_high_T_vs_low_T(self, model: str):
@@ -141,8 +149,10 @@ class TestVortexDensityOrdering:
         d_lo = _quick_diag(model, L=8, T=0.3)
 
         if d_hi["rho"] == 0 and d_lo["rho"] == 0:
-            pytest.skip(f"{model}: both temperatures have ρ=0 at L=8 — "
-                        "likely frozen; no vortex ordering test possible.")
+            pytest.skip(
+                f"{model}: both temperatures have ρ=0 at L=8 — "
+                "likely frozen; no vortex ordering test possible."
+            )
             return  # pragma: no cover
 
         # High T should have at least some vortices
@@ -150,6 +160,7 @@ class TestVortexDensityOrdering:
 
         if d_hi["rho"] <= d_lo["rho"]:
             import warnings
+
             warnings.warn(
                 f"{model}: ρ(2.0)={d_hi['rho']:.5f} ≤ ρ(0.3)={d_lo['rho']:.5f} "
                 "(model may be frozen/trapped at low T — not a test failure)",
@@ -160,6 +171,7 @@ class TestVortexDensityOrdering:
 # ---------------------------------------------------------------------------
 # 6. JSON output round-trip
 # ---------------------------------------------------------------------------
+
 
 class TestJSONRoundTrip:
     def test_diag_dict_is_json_serialisable(self):

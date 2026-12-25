@@ -25,7 +25,6 @@ Angle histogram (SPEC_FORMULAE §3):
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -35,6 +34,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def compute_psi6(theta: np.ndarray) -> complex:
     """Sixfold order parameter ψ₆ (SPEC_FORMULAE §3).
@@ -130,8 +130,10 @@ def compute_clock6_order(theta: np.ndarray) -> float:
 
     # 6 canonical clock states, wrapped into (−π, π]
     _allowed = np.array(
-        [np.arctan2(np.sin(k * np.pi / 3.0), np.cos(k * np.pi / 3.0))
-         for k in range(6)],
+        [
+            np.arctan2(np.sin(k * np.pi / 3.0), np.cos(k * np.pi / 3.0))
+            for k in range(6)
+        ],
         dtype=np.float64,
     )
 
@@ -142,11 +144,13 @@ def compute_clock6_order(theta: np.ndarray) -> float:
 
     # For each site, find the nearest clock state (by angular distance)
     # Shape: (n_sites, 6)
-    diffs = np.abs(np.arctan2(
-        np.sin(flat[:, np.newaxis] - _allowed[np.newaxis, :]),
-        np.cos(flat[:, np.newaxis] - _allowed[np.newaxis, :]),
-    ))
-    nearest = np.argmin(diffs, axis=1)   # index of nearest clock state per site
+    diffs = np.abs(
+        np.arctan2(
+            np.sin(flat[:, np.newaxis] - _allowed[np.newaxis, :]),
+            np.cos(flat[:, np.newaxis] - _allowed[np.newaxis, :]),
+        )
+    )
+    nearest = np.argmin(diffs, axis=1)  # index of nearest clock state per site
 
     # Count population per state and return maximum fraction
     counts = np.bincount(nearest, minlength=6)
@@ -155,8 +159,8 @@ def compute_clock6_order(theta: np.ndarray) -> float:
 
 def label_regime(
     T: float,
-    T1: Optional[float] = None,
-    T2: Optional[float] = None,
+    T1: float | None = None,
+    T2: float | None = None,
 ) -> str:
     """Classify temperature into one of the three q=6 clock-model regimes.
 

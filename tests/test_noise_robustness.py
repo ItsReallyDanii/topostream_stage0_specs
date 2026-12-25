@@ -20,18 +20,16 @@ Run with:
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 import pytest
 
-from topostream.simulate.xy_numba import run_xy
 from topostream.extract.vortices import extract_vortices
-
+from topostream.simulate.xy_numba import run_xy
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _prov(L: int = 16, T: float = 0.5, seed: int = 42, sweep_index: int = 0) -> dict:
     return {
@@ -67,6 +65,7 @@ def _add_noise(theta: np.ndarray, sigma: float, seed: int = 99) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # §4.1 Spin perturbation
 # ---------------------------------------------------------------------------
+
 
 class TestSpinPerturbation:
     """SPEC_VALIDATION §4.1: add noise to converged config, re-extract."""

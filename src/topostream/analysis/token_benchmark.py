@@ -29,14 +29,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-
 # ---------------------------------------------------------------------------
 # Data containers
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class VortexRecord:
     """Minimal vortex representation extracted from a token dict."""
+
     id: str
     x: float
     y: float
@@ -48,6 +49,7 @@ class VortexRecord:
 @dataclass(frozen=True)
 class PairRecord:
     """Minimal pair representation extracted from a token dict."""
+
     pair_id: str
     vortex_id: str
     antivortex_id: str
@@ -57,11 +59,12 @@ class PairRecord:
 @dataclass
 class MatchResult:
     """Result of spatial matching between reference and candidate vortex sets."""
+
     n_ref: int
     n_cand: int
     n_matched: int
-    recall: float          # n_matched / n_ref (if n_ref > 0)
-    precision: float       # n_matched / n_cand (if n_cand > 0)
+    recall: float  # n_matched / n_ref (if n_ref > 0)
+    precision: float  # n_matched / n_cand (if n_cand > 0)
     false_positive_rate: float  # (n_cand - n_matched) / n_cand if n_cand > 0
     matched_distances: list[float] = field(default_factory=list)
 
@@ -69,6 +72,7 @@ class MatchResult:
 @dataclass
 class ComparisonResult:
     """Full comparison output between a reference and candidate token stream."""
+
     # Identification
     ref_path: str
     cand_path: str
@@ -83,7 +87,7 @@ class ComparisonResult:
     paired_fraction_error: float  # abs(cand - ref)
 
     # Separation metrics
-    mean_separation_ref: float    # mean pair.separation_r for reference
+    mean_separation_ref: float  # mean pair.separation_r for reference
     mean_separation_cand: float
     mean_separation_error: float  # abs(cand - ref)
 
@@ -95,6 +99,7 @@ class ComparisonResult:
 # ---------------------------------------------------------------------------
 # Token loading (ONLY reads JSONL — no raw arrays)
 # ---------------------------------------------------------------------------
+
 
 def load_tokens(jsonl_path: str | Path) -> list[dict]:
     """Load all tokens from a JSONL file.
@@ -116,6 +121,7 @@ def load_tokens(jsonl_path: str | Path) -> list[dict]:
 # Token extraction (schema-aware, producer-agnostic)
 # ---------------------------------------------------------------------------
 
+
 def extract_vortex_set(tokens: list[dict]) -> list[VortexRecord]:
     """Extract VortexRecords from schema-valid tokens.
 
@@ -127,14 +133,16 @@ def extract_vortex_set(tokens: list[dict]) -> list[VortexRecord]:
         if tok.get("token_type") != "vortex":
             continue
         v = tok["vortex"]
-        vortices.append(VortexRecord(
-            id=v["id"],
-            x=v["x"],
-            y=v["y"],
-            charge=v["charge"],
-            strength=v["strength"],
-            confidence=v["confidence"],
-        ))
+        vortices.append(
+            VortexRecord(
+                id=v["id"],
+                x=v["x"],
+                y=v["y"],
+                charge=v["charge"],
+                strength=v["strength"],
+                confidence=v["confidence"],
+            )
+        )
     return vortices
 
 
@@ -148,12 +156,14 @@ def extract_pair_set(tokens: list[dict]) -> list[PairRecord]:
         if tok.get("token_type") != "pair":
             continue
         p = tok["pair"]
-        pairs.append(PairRecord(
-            pair_id=p["pair_id"],
-            vortex_id=p["vortex_id"],
-            antivortex_id=p["antivortex_id"],
-            separation_r=p["separation_r"],
-        ))
+        pairs.append(
+            PairRecord(
+                pair_id=p["pair_id"],
+                vortex_id=p["vortex_id"],
+                antivortex_id=p["antivortex_id"],
+                separation_r=p["separation_r"],
+            )
+        )
     return pairs
 
 
@@ -161,8 +171,13 @@ def extract_pair_set(tokens: list[dict]) -> list[PairRecord]:
 # Spatial matching (minimum-image distance, same-charge only)
 # ---------------------------------------------------------------------------
 
+
 def _minimum_image_distance(
-    x1: float, y1: float, x2: float, y2: float, L: int,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    L: int,
 ) -> float:
     """Minimum-image PBC distance on an L×L lattice."""
     dx = abs(x1 - x2)
@@ -240,9 +255,7 @@ def match_vortex_sets(
         n_matched=total_matched,
         recall=total_matched / n_ref if n_ref > 0 else 0.0,
         precision=total_matched / n_cand if n_cand > 0 else 0.0,
-        false_positive_rate=(
-            (n_cand - total_matched) / n_cand if n_cand > 0 else 0.0
-        ),
+        false_positive_rate=((n_cand - total_matched) / n_cand if n_cand > 0 else 0.0),
         matched_distances=matched_distances,
     )
 
@@ -250,6 +263,7 @@ def match_vortex_sets(
 # ---------------------------------------------------------------------------
 # Full comparison
 # ---------------------------------------------------------------------------
+
 
 def compare_token_streams(
     ref_path: str | Path,
@@ -296,21 +310,17 @@ def compare_token_streams(
     n_ref_defects = len(ref_vortices)
     n_cand_defects = len(cand_vortices)
 
-    paired_frac_ref = (
-        (2 * len(ref_pairs)) / n_ref_defects if n_ref_defects > 0 else 0.0
-    )
+    paired_frac_ref = (2 * len(ref_pairs)) / n_ref_defects if n_ref_defects > 0 else 0.0
     paired_frac_cand = (
         (2 * len(cand_pairs)) / n_cand_defects if n_cand_defects > 0 else 0.0
     )
 
     # Mean pair separation.
     mean_sep_ref = (
-        sum(p.separation_r for p in ref_pairs) / len(ref_pairs)
-        if ref_pairs else 0.0
+        sum(p.separation_r for p in ref_pairs) / len(ref_pairs) if ref_pairs else 0.0
     )
     mean_sep_cand = (
-        sum(p.separation_r for p in cand_pairs) / len(cand_pairs)
-        if cand_pairs else 0.0
+        sum(p.separation_r for p in cand_pairs) / len(cand_pairs) if cand_pairs else 0.0
     )
 
     # Confidence summary (may not be present for all producers).
@@ -328,9 +338,7 @@ def compare_token_streams(
         mean_separation_ref=mean_sep_ref,
         mean_separation_cand=mean_sep_cand,
         mean_separation_error=abs(mean_sep_cand - mean_sep_ref),
-        mean_confidence_ref=(
-            sum(ref_confs) / len(ref_confs) if ref_confs else None
-        ),
+        mean_confidence_ref=(sum(ref_confs) / len(ref_confs) if ref_confs else None),
         mean_confidence_cand=(
             sum(cand_confs) / len(cand_confs) if cand_confs else None
         ),
@@ -340,6 +348,7 @@ def compare_token_streams(
 # ---------------------------------------------------------------------------
 # Result formatting
 # ---------------------------------------------------------------------------
+
 
 def result_to_dict(r: ComparisonResult) -> dict[str, Any]:
     """Convert a ComparisonResult to a JSON-serialisable dict."""
@@ -358,10 +367,14 @@ def result_to_dict(r: ComparisonResult) -> dict[str, Any]:
         "mean_separation_cand": round(r.mean_separation_cand, 4),
         "mean_separation_error": round(r.mean_separation_error, 4),
         "mean_confidence_ref": (
-            round(r.mean_confidence_ref, 4) if r.mean_confidence_ref is not None else None
+            round(r.mean_confidence_ref, 4)
+            if r.mean_confidence_ref is not None
+            else None
         ),
         "mean_confidence_cand": (
-            round(r.mean_confidence_cand, 4) if r.mean_confidence_cand is not None else None
+            round(r.mean_confidence_cand, 4)
+            if r.mean_confidence_cand is not None
+            else None
         ),
         "match_tolerance_used": 1.5,
     }

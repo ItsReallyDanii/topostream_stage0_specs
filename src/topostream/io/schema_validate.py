@@ -41,12 +41,13 @@ def validate_token(token: dict) -> None:
 
 
 def validate_tokens(tokens: list[dict]) -> list[str]:
-    """Validate a list of tokens.  Returns list of error messages (empty = all valid)."""
+    """Validate a list of tokens and return error messages (empty = all valid)."""
     errors: list[str] = []
     schema = _load_schema()
+    validator_cls = jsonschema.validators.validator_for(schema)
+    validator = validator_cls(schema)
     for i, tok in enumerate(tokens):
-        try:
-            jsonschema.validate(tok, schema)
-        except jsonschema.ValidationError as e:
-            errors.append(f"Token {i}: {e.message}")
+        err = next(validator.iter_errors(tok), None)
+        if err is not None:
+            errors.append(f"Token {i}: {err.message}")
     return errors

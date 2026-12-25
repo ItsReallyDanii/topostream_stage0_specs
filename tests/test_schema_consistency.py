@@ -26,9 +26,9 @@ import jsonschema
 import numpy as np
 import pytest
 
-from topostream.simulate.xy_numba import run_xy
-from topostream.extract.vortices import extract_vortices
 from topostream.extract.pairing import pair_vortices
+from topostream.extract.vortices import extract_vortices
+from topostream.simulate.xy_numba import run_xy
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -61,6 +61,7 @@ def _prov(L: int, T: float, seed: int = 42, sweep_index: int = 0) -> dict:
 # §5 Schema consistency — full pipeline
 # ---------------------------------------------------------------------------
 
+
 class TestSchemaConsistencyFullPipeline:
     """Run XY pipeline end-to-end, validate every token against schema."""
 
@@ -70,8 +71,7 @@ class TestSchemaConsistencyFullPipeline:
     @pytest.fixture(scope="class")
     def pipeline_output(self):
         """Run MC → extract → pair once for the class."""
-        result = run_xy(L=self.L, T=self.T, N_equil=100, N_meas=200,
-                        N_thin=50, seed=42)
+        result = run_xy(L=self.L, T=self.T, N_equil=100, N_meas=200, N_thin=50, seed=42)
         cfg = result["configs"][-1]
         prov = _prov(L=self.L, T=self.T)
 
@@ -117,6 +117,7 @@ class TestSchemaConsistencyFullPipeline:
     def test_schema_version_format(self, pipeline_output):
         """schema_version follows semver pattern."""
         import re
+
         semver = re.compile(r"^\d+\.\d+\.\d+$")
         for tok in pipeline_output["vortex_tokens"]:
             assert semver.match(tok["schema_version"]), (
@@ -135,6 +136,7 @@ class TestSchemaConsistencyFullPipeline:
 # ---------------------------------------------------------------------------
 # §5 — Hot config tokens also validate
 # ---------------------------------------------------------------------------
+
 
 class TestSchemaHotConfig:
     """Tokens from a hot (disordered) config must also pass schema."""

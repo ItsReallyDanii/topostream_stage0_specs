@@ -46,8 +46,10 @@ _STEP_SIZE = math.pi / 3.0  # proposal step size per SPEC_ALGORITHMS §3
 # Pre-compute allowed angles at module level for use in @njit functions.
 # Numba can capture module-level numpy arrays as compile-time constants.
 _ALLOWED_ANGLES: np.ndarray = np.array(
-    [math.atan2(math.sin(k * math.pi / 3.0), math.cos(k * math.pi / 3.0))
-     for k in range(_Q)],
+    [
+        math.atan2(math.sin(k * math.pi / 3.0), math.cos(k * math.pi / 3.0))
+        for k in range(_Q)
+    ],
     dtype=np.float64,
 )
 
@@ -55,6 +57,7 @@ _ALLOWED_ANGLES: np.ndarray = np.array(
 # ===================================================================
 # Numba-jitted helpers (shared PRNG, identical to xy_numba.py)
 # ===================================================================
+
 
 @numba.njit
 def _wrap(dtheta: float) -> float:
@@ -91,6 +94,7 @@ def _xorshift_int(state: np.ndarray, n: int) -> int:
 # Clock6 projection: snap to nearest of 6 allowed angles
 # ===================================================================
 
+
 @numba.njit
 def _project_clock6(theta_prop: float, allowed: np.ndarray) -> float:
     """Project proposed angle to nearest q=6 clock state.
@@ -119,6 +123,7 @@ def _project_clock6(theta_prop: float, allowed: np.ndarray) -> float:
 # ===================================================================
 # Core Numba-jitted Metropolis sweep — Clock6
 # ===================================================================
+
 
 @numba.njit
 def _metropolis_sweep_clock6(
@@ -206,6 +211,7 @@ def _metropolis_sweep_clock6(
 # Internal helpers
 # ===================================================================
 
+
 def _make_rng_state(seed: int) -> np.ndarray:
     """Create xorshift64 state from seed (must be nonzero)."""
     s = np.uint64(seed if seed != 0 else 1)
@@ -233,13 +239,16 @@ def _check_thermalization(energy_trace: list[float]) -> None:
             "Thermalization check FAILED: |E_late − E_early|/|E_late| = %.4f "
             "(threshold 0.01). E_early=%.6f, E_late=%.6f. "
             "Consider doubling N_equil.",
-            ratio, E_early, E_late,
+            ratio,
+            E_early,
+            E_late,
         )
 
 
 # ===================================================================
 # Public API
 # ===================================================================
+
 
 def init_config_clock6(L: int, seed: int) -> np.ndarray:
     """Initialise θ[L, L] with each site randomly chosen from the 6 clock states.
@@ -337,7 +346,9 @@ def run_clock6(
     energy_trace: list[float] = []
 
     for sweep_idx in range(N_meas):
-        e = _metropolis_sweep_clock6(theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES)
+        e = _metropolis_sweep_clock6(
+            theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES
+        )
         energy_trace.append(e)
         if sweep_idx % N_thin == 0:
             configs.append(theta.copy())

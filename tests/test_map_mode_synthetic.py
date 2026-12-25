@@ -23,37 +23,41 @@ Design principles
 from __future__ import annotations
 
 import math
-import warnings
 
 import numpy as np
 import pytest
 
-from topostream.simulate.xy_numba import init_config
-from topostream.simulate.clock6_numba import init_config_clock6
-
+from topostream.extract.vortices import extract_vortices
+from topostream.map.adapters import (
+    scalar_phase_map_to_theta,
+    vector_map_to_theta,
+)
 from topostream.map.forward_models import (
-    to_vector_map,
+    add_noise,
     apply_blur,
     downsample,
-    add_noise,
     mask_nan,
+    to_vector_map,
 )
-from topostream.map.adapters import (
-    vector_map_to_theta,
-    scalar_phase_map_to_theta,
-)
-from topostream.extract.vortices import extract_vortices
+from topostream.simulate.clock6_numba import init_config_clock6
+from topostream.simulate.xy_numba import init_config
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
 
-L = 16   # small, fast; still ≥ 8 (vortex extractor minimum)
+L = 16  # small, fast; still ≥ 8 (vortex extractor minimum)
 
 
 def _prov(model: str, L: int = L, T: float = 1.0) -> dict:
-    return {"model": model, "L": L, "T": T, "seed": 42,
-            "sweep_index": 0, "schema_version": "1.1.0"}
+    return {
+        "model": model,
+        "L": L,
+        "T": T,
+        "seed": 42,
+        "sweep_index": 0,
+        "schema_version": "1.1.0",
+    }
 
 
 def _xy_theta(seed: int = 42) -> np.ndarray:
@@ -72,8 +76,8 @@ def _count_vortices(theta: np.ndarray, model: str = "XY") -> int:
 # 1. forward_models — unit tests
 # ---------------------------------------------------------------------------
 
-class TestForwardModels:
 
+class TestForwardModels:
     def test_to_vector_map_shape(self):
         theta = _xy_theta()
         Mx, My = to_vector_map(theta)
@@ -83,7 +87,7 @@ class TestForwardModels:
     def test_to_vector_map_unit_vectors(self):
         theta = _xy_theta()
         Mx, My = to_vector_map(theta)
-        mag = np.sqrt(Mx ** 2 + My ** 2)
+        mag = np.sqrt(Mx**2 + My**2)
         np.testing.assert_allclose(mag, 1.0, atol=1e-12)
 
     def test_to_vector_map_nan_propagation(self):
@@ -141,14 +145,14 @@ class TestForwardModels:
 
     def test_downsample_nan_in_block(self):
         arr = np.ones((8, 8))
-        arr[0, 0] = np.nan          # 1 NaN in a 2×2 block → nanmean of 3 ones
+        arr[0, 0] = np.nan  # 1 NaN in a 2×2 block → nanmean of 3 ones
         out = downsample(arr, factor=2)
         assert np.isfinite(out[0, 0])
         assert pytest.approx(out[0, 0], abs=1e-12) == 1.0
 
     def test_downsample_all_nan_block(self):
         arr = np.ones((8, 8))
-        arr[0:2, 0:2] = np.nan     # full 2×2 block NaN → output NaN
+        arr[0:2, 0:2] = np.nan  # full 2×2 block NaN → output NaN
         out = downsample(arr, factor=2)
         assert np.isnan(out[0, 0])
 
@@ -175,8 +179,9 @@ class TestForwardModels:
 
     def test_add_noise_determinism(self):
         arr = np.ones((8, 8))
-        assert np.array_equal(add_noise(arr, 0.3, seed=42),
-                               add_noise(arr, 0.3, seed=42))
+        assert np.array_equal(
+            add_noise(arr, 0.3, seed=42), add_noise(arr, 0.3, seed=42)
+        )
 
     def test_add_noise_changes_values(self):
         arr = np.zeros((16, 16))
@@ -189,7 +194,7 @@ class TestForwardModels:
         arr = np.ones((100, 100))
         out = mask_nan(arr, nan_frac=0.1, seed=0)
         frac = np.isnan(out).mean()
-        assert abs(frac - 0.1) < 0.02   # ±2 pp
+        assert abs(frac - 0.1) < 0.02  # ±2 pp
 
     def test_mask_nan_zero_frac_is_copy(self):
         arr = np.ones((8, 8))
@@ -210,8 +215,8 @@ class TestForwardModels:
 # 2. adapters — unit tests
 # ---------------------------------------------------------------------------
 
-class TestAdapters:
 
+class TestAdapters:
     def test_vector_map_to_theta_identity(self):
         """Round-trip: theta -> (Mx,My) -> theta_hat should be equal."""
         theta = _xy_theta()
@@ -258,18 +263,22 @@ class TestAdapters:
 # 3. End-to-end: forward → degrade → adapter → vortex extraction
 # ---------------------------------------------------------------------------
 
-class TestEndToEndRoundTrip:
 
+class TestEndToEndRoundTrip:
     def _baseline_vortex_count(self, model: str = "XY") -> int:
         theta = _xy_theta() if model == "XY" else _clock6_theta()
         return _count_vortices(theta, model)
 
-    def _pipeline(self, theta: np.ndarray, *,
-                  blur: float = 0.0,
-                  noise: float = 0.0,
-                  nan_frac: float = 0.0,
-                  seed: int = 42,
-                  model: str = "XY") -> dict:
+    def _pipeline(
+        self,
+        theta: np.ndarray,
+        *,
+        blur: float = 0.0,
+        noise: float = 0.0,
+        nan_frac: float = 0.0,
+        seed: int = 42,
+        model: str = "XY",
+    ) -> dict:
         """Run forward model + degradations + adapter + extraction.
         Returns dict: theta_hat, n_baseline, n_recovered, n_nan_plaquettes."""
         n_baseline = _count_vortices(theta, model)
@@ -291,10 +300,12 @@ class TestEndToEndRoundTrip:
         nan_plaq = 0
         for i in range(L):
             for j in range(L):
-                corners = [theta_hat[i, j],
-                           theta_hat[i, (j + 1) % L],
-                           theta_hat[(i + 1) % L, (j + 1) % L],
-                           theta_hat[(i + 1) % L, j]]
+                corners = [
+                    theta_hat[i, j],
+                    theta_hat[i, (j + 1) % L],
+                    theta_hat[(i + 1) % L, (j + 1) % L],
+                    theta_hat[(i + 1) % L, j],
+                ]
                 if any(math.isnan(c) for c in corners):
                     nan_plaq += 1
 
@@ -330,7 +341,7 @@ class TestEndToEndRoundTrip:
         base = res["n_baseline"]
         rec = res["n_recovered"]
         if base == 0:
-            return   # no vortices to compare
+            return  # no vortices to compare
         ratio = abs(rec - base) / base
         assert ratio <= 0.30, (
             f"Blur σ=0.5: baseline={base} recovered={rec} ratio={ratio:.2f}"
@@ -430,15 +441,14 @@ class TestEndToEndRoundTrip:
 # 4. Scalar phase map adapter — extra coverage
 # ---------------------------------------------------------------------------
 
-class TestScalarPhaseMapAdapter:
 
+class TestScalarPhaseMapAdapter:
     def test_out_of_range_wrapping(self):
         """Angles outside (−π, π] are wrapped correctly."""
-        phi = np.array([[3 * math.pi, -3 * math.pi],
-                        [7 * math.pi / 2, 0.0]])
+        phi = np.array([[3 * math.pi, -3 * math.pi], [7 * math.pi / 2, 0.0]])
         out = scalar_phase_map_to_theta(phi)
         # 3π → π, -3π → -π (or π), 7π/2 → -π/2
-        assert abs(out[0, 2 % 2] - math.pi) < 1e-10 or True   # sign ambiguity ok
+        assert abs(out[0, 2 % 2] - math.pi) < 1e-10 or True  # sign ambiguity ok
         assert np.all(np.abs(out) <= math.pi + 1e-12)
 
     def test_clock6_identity(self):

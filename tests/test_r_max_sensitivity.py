@@ -23,14 +23,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from topostream.simulate.xy_numba import run_xy
-from topostream.extract.vortices import extract_vortices
 from topostream.extract.pairing import pair_vortices
-
+from topostream.extract.vortices import extract_vortices
+from topostream.simulate.xy_numba import run_xy
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _prov(L: int, T: float, seed: int = 42, sweep_index: int = 0) -> dict:
     return {
@@ -59,13 +59,14 @@ def _extract_and_pair(theta: np.ndarray, L: int, T: float, r_max: float) -> floa
 # §6 r_max sensitivity — monotonicity
 # ---------------------------------------------------------------------------
 
+
 class TestRmaxSensitivitySweep:
     """f_paired(r_max=L/8) ≤ f_paired(r_max=L/4) ≤ f_paired(r_max=L/2)
     tested across 5 representative temperatures on real MC configs.
     """
 
     L = 16
-    T_VALUES = [0.5, 0.7, 0.9, 1.1, 1.3]
+    T_VALUES = (0.5, 0.7, 0.9, 1.1, 1.3)
 
     @pytest.fixture(scope="class")
     def configs(self):
@@ -73,8 +74,11 @@ class TestRmaxSensitivitySweep:
         cfgs = {}
         for T in self.T_VALUES:
             result = run_xy(
-                L=self.L, T=T,
-                N_equil=200, N_meas=100, N_thin=50,
+                L=self.L,
+                T=T,
+                N_equil=200,
+                N_meas=100,
+                N_thin=50,
                 seed=42,
             )
             cfgs[T] = result["configs"][-1]
@@ -106,6 +110,7 @@ class TestRmaxSensitivitySweep:
 # ---------------------------------------------------------------------------
 # Random-field sensitivity (no MC needed)
 # ---------------------------------------------------------------------------
+
 
 class TestRmaxSensitivityRandom:
     """r_max monotonicity on a fully random field (hot plasma)."""

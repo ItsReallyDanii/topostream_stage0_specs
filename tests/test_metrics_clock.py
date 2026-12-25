@@ -26,15 +26,15 @@ import numpy as np
 import pytest
 
 from topostream.metrics.clock import (
-    compute_psi6,
     compute_angle_histogram,
+    compute_psi6,
     label_regime,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _uniform_field(L: int = 32, angle: float = 0.0) -> np.ndarray:
     return np.full((L, L), angle, dtype=np.float64)
@@ -59,6 +59,7 @@ def _six_state_field(L: int = 32, seed: int = 42) -> np.ndarray:
 # ===========================================================================
 # ψ₆ tests
 # ===========================================================================
+
 
 class TestPsi6:
     """Gate: ψ₆ magnitude checks."""
@@ -104,6 +105,7 @@ class TestPsi6:
 # Angle histogram tests
 # ===========================================================================
 
+
 class TestAngleHistogram:
     """Gate: histogram shape and 6-peak structure."""
 
@@ -127,14 +129,12 @@ class TestAngleHistogram:
         """Six-state config should produce exactly 6 non-zero histogram bins
         (one per preferred angle at k·π/3)."""
         theta = _six_state_field(64, seed=42)
-        centers, counts = compute_angle_histogram(theta, n_bins=36)
+        _centers, counts = compute_angle_histogram(theta, n_bins=36)
         # Each clock angle k·π/3 hits exactly one bin.
         # With 36 bins of width 2π/36 = π/18, the 6 states at 0, π/3, 2π/3,
         # π, 4π/3, 5π/3 each fall into a unique bin.
         nonzero_bins = np.count_nonzero(counts)
-        assert nonzero_bins == 6, (
-            f"Expected 6 non-zero bins, got {nonzero_bins}"
-        )
+        assert nonzero_bins == 6, f"Expected 6 non-zero bins, got {nonzero_bins}"
 
     def test_random_field_broadly_distributed(self):
         """Random field should fill many bins (broad distribution)."""
@@ -155,6 +155,7 @@ class TestAngleHistogram:
 # ===========================================================================
 # Regime labeling
 # ===========================================================================
+
 
 class TestRegimeLabeling:
     """Three q=6 regimes: disordered, QLRO, clock_ordered (never conflated)."""
@@ -185,6 +186,7 @@ class TestRegimeLabeling:
 # ===========================================================================
 # Determinism
 # ===========================================================================
+
 
 class TestClockDeterminism:
     def test_psi6_deterministic(self):

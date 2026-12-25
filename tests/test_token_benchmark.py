@@ -21,16 +21,10 @@ They directly construct token dicts and JSONL files to test the consumer.
 from __future__ import annotations
 
 import json
-import math
-import tempfile
-from pathlib import Path
-
-import pytest
 
 from topostream.analysis.token_benchmark import (
     ComparisonResult,
     MatchResult,
-    PairRecord,
     VortexRecord,
     _minimum_image_distance,
     compare_token_streams,
@@ -41,25 +35,33 @@ from topostream.analysis.token_benchmark import (
     result_to_dict,
 )
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_vortex_token(x, y, charge, *, vid=None, confidence=1.0,
-                       model="XY", L=16, T=0.9, seed=42):
+
+def _make_vortex_token(
+    x, y, charge, *, vid=None, confidence=1.0, model="XY", L=16, T=0.9, seed=42
+):
     sign = "p" if charge > 0 else "m"
     vid = vid or f"v_{sign}_{x:.0f}_{y:.0f}"
     return {
         "schema_version": "1.1.0",
         "token_type": "vortex",
         "provenance": {
-            "model": model, "L": L, "T": T, "seed": seed,
-            "sweep_index": 0, "schema_version": "1.1.0",
+            "model": model,
+            "L": L,
+            "T": T,
+            "seed": seed,
+            "sweep_index": 0,
+            "schema_version": "1.1.0",
         },
         "vortex": {
-            "id": vid, "x": x, "y": y,
-            "charge": charge, "strength": 1.0,
+            "id": vid,
+            "x": x,
+            "y": y,
+            "charge": charge,
+            "strength": 1.0,
             "confidence": confidence,
         },
     }
@@ -70,8 +72,12 @@ def _make_pair_token(v_id, a_id, sep_r, *, model="XY", L=16, T=0.9, seed=42):
         "schema_version": "1.1.0",
         "token_type": "pair",
         "provenance": {
-            "model": model, "L": L, "T": T, "seed": seed,
-            "sweep_index": 0, "schema_version": "1.1.0",
+            "model": model,
+            "L": L,
+            "T": T,
+            "seed": seed,
+            "sweep_index": 0,
+            "schema_version": "1.1.0",
         },
         "pair": {
             "pair_id": f"pair_{v_id}_{a_id}",
@@ -85,16 +91,15 @@ def _make_pair_token(v_id, a_id, sep_r, *, model="XY", L=16, T=0.9, seed=42):
 
 def _write_jsonl(tokens, path):
     with open(path, "w") as f:
-        for tok in tokens:
-            f.write(json.dumps(tok, sort_keys=True) + "\n")
+        f.writelines(json.dumps(tok, sort_keys=True) + "\n" for tok in tokens)
 
 
 # ---------------------------------------------------------------------------
 # Tests: token loading
 # ---------------------------------------------------------------------------
 
-class TestTokenLoading:
 
+class TestTokenLoading:
     def test_load_tokens_reads_all_lines(self, tmp_path):
         tokens = [
             _make_vortex_token(0.5, 0.5, +1),
@@ -131,8 +136,8 @@ class TestTokenLoading:
 # Tests: spatial matching
 # ---------------------------------------------------------------------------
 
-class TestSpatialMatching:
 
+class TestSpatialMatching:
     def test_pbc_distance_simple(self):
         d = _minimum_image_distance(0.5, 0.5, 1.5, 0.5, 16)
         assert abs(d - 1.0) < 1e-10
@@ -196,8 +201,8 @@ class TestSpatialMatching:
 # Tests: compare_token_streams
 # ---------------------------------------------------------------------------
 
-class TestCompareTokenStreams:
 
+class TestCompareTokenStreams:
     def test_identical_streams_perfect_scores(self, tmp_path):
         """Same JSONL for ref and cand → recall=1, precision=1, PF_err=0."""
         tokens = [
@@ -255,16 +260,20 @@ class TestCompareTokenStreams:
 # Tests: result formatting
 # ---------------------------------------------------------------------------
 
-class TestResultFormatting:
 
+class TestResultFormatting:
     def test_result_to_dict_keys(self):
         mr = MatchResult(
-            n_ref=10, n_cand=12, n_matched=9,
-            recall=0.9, precision=0.75,
+            n_ref=10,
+            n_cand=12,
+            n_matched=9,
+            recall=0.9,
+            precision=0.75,
             false_positive_rate=0.25,
         )
         cr = ComparisonResult(
-            ref_path="ref.jsonl", cand_path="cand.jsonl",
+            ref_path="ref.jsonl",
+            cand_path="cand.jsonl",
             condition_label="test",
             match=mr,
             paired_fraction_ref=0.8,
@@ -278,12 +287,21 @@ class TestResultFormatting:
         )
         d = result_to_dict(cr)
         required_keys = {
-            "condition_label", "ref_vortex_count", "cand_vortex_count",
-            "matched_vortex_count", "recall", "precision",
-            "false_positive_rate", "paired_fraction_ref",
-            "paired_fraction_cand", "paired_fraction_error",
-            "mean_separation_ref", "mean_separation_cand",
-            "mean_separation_error", "mean_confidence_ref",
-            "mean_confidence_cand", "match_tolerance_used",
+            "condition_label",
+            "ref_vortex_count",
+            "cand_vortex_count",
+            "matched_vortex_count",
+            "recall",
+            "precision",
+            "false_positive_rate",
+            "paired_fraction_ref",
+            "paired_fraction_cand",
+            "paired_fraction_error",
+            "mean_separation_ref",
+            "mean_separation_cand",
+            "mean_separation_error",
+            "mean_confidence_ref",
+            "mean_confidence_cand",
+            "match_tolerance_used",
         }
         assert required_keys.issubset(d.keys())

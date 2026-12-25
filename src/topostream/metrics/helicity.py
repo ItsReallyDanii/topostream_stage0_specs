@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def compute_helicity(
     theta: np.ndarray,
     T: float,
@@ -108,6 +109,7 @@ def compute_helicity_ensemble(
 # ---------------------------------------------------------------------------
 # Internals — fully vectorised, no Python per-site loops
 # ---------------------------------------------------------------------------
+
 
 def _helicity_single(theta: np.ndarray, T: float, J: float) -> float:
     """Compute Υ for one configuration (SPEC_FORMULAE §4).

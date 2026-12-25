@@ -29,6 +29,7 @@ _CHARGE_TOL = 0.01  # |W_raw − round(W_raw)| threshold from SPEC_ALGORITHMS §
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict]:
     """Extract vortex tokens from a spin-angle configuration.
 
@@ -65,10 +66,10 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
     for i in range(L):
         for j in range(L):
             # Corners (counter-clockwise order per SPEC_FORMULAE §2)
-            A = theta[i,           j          ]
-            B = theta[i,          (j + 1) % L ]
+            A = theta[i, j]
+            B = theta[i, (j + 1) % L]
             C = theta[(i + 1) % L, (j + 1) % L]
-            D = theta[(i + 1) % L, j          ]
+            D = theta[(i + 1) % L, j]
 
             # Map-mode: skip plaquettes containing NaN corners
             if np.isnan(A) or np.isnan(B) or np.isnan(C) or np.isnan(D):
@@ -82,12 +83,14 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
             dDA = _wrap(A - D)
 
             W_raw = (dAB + dBC + dCD + dDA) / _TWO_PI
-            charge = int(round(W_raw))
+            charge = round(W_raw)
 
             if abs(W_raw - charge) > _CHARGE_TOL:
                 logger.warning(
                     "Non-integer winding %.4f at plaquette (%d, %d); skipping.",
-                    W_raw, i, j,
+                    W_raw,
+                    i,
+                    j,
                 )
                 bad_winding += 1
                 continue
@@ -130,6 +133,7 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+
 def _wrap(dtheta: float | np.ndarray) -> float | np.ndarray:
     """Normative angle-difference operator (SPEC_FORMULAE §1).
 
@@ -144,18 +148,12 @@ def _wrap(dtheta: float | np.ndarray) -> float | np.ndarray:
 def _validate_theta(theta: np.ndarray) -> None:
     """Raise ValueError if theta is not a valid L×L angle field."""
     if theta.ndim != 2:
-        raise ValueError(
-            f"theta must be a 2-D array; got shape {theta.shape}."
-        )
+        raise ValueError(f"theta must be a 2-D array; got shape {theta.shape}.")
     L_rows, L_cols = theta.shape
     if L_rows != L_cols:
-        raise ValueError(
-            f"theta must be square; got {L_rows}×{L_cols}."
-        )
+        raise ValueError(f"theta must be square; got {L_rows}×{L_cols}.")
     if L_rows < 8:
-        raise ValueError(
-            f"L must be ≥ 8 (SPEC_ALGORITHMS §1); got L={L_rows}."
-        )
+        raise ValueError(f"L must be ≥ 8 (SPEC_ALGORITHMS §1); got L={L_rows}.")
 
 
 def _make_vortex_token(

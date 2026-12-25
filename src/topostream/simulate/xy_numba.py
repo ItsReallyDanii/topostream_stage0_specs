@@ -37,6 +37,7 @@ _STEP_SIZE = math.pi / 3.0
 # Numba-jitted core (NO pure-Python per-spin loops)
 # ===================================================================
 
+
 @numba.njit
 def _wrap(dtheta: float) -> float:
     """Normative angle wrap: arctan2(sin(Δθ), cos(Δθ)) — SPEC_FORMULAE §1."""
@@ -123,6 +124,7 @@ def _metropolis_sweep(
 # Xorshift64 PRNG (Numba-compatible, deterministic)
 # ===================================================================
 
+
 @numba.njit
 def _xorshift_next(state: np.ndarray) -> np.uint64:
     """Advance xorshift64 state and return raw 64-bit value."""
@@ -151,6 +153,7 @@ def _xorshift_int(state: np.ndarray, n: int) -> int:
 # ===================================================================
 # Public API
 # ===================================================================
+
 
 def run_xy(
     L: int,
@@ -262,6 +265,7 @@ def metropolis_sweep(
 # Internals
 # ===================================================================
 
+
 def _make_rng_state(seed: int) -> np.ndarray:
     """Create xorshift64 state from seed (must be nonzero)."""
     s = np.uint64(seed if seed != 0 else 1)
@@ -294,5 +298,7 @@ def _check_thermalization(energy_trace: list[float]) -> None:
             "Thermalization check FAILED: |E_late − E_early|/|E_late| = %.4f "
             "(threshold 0.01). E_early=%.6f, E_late=%.6f. "
             "Consider doubling N_equil.",
-            ratio, E_early, E_late,
+            ratio,
+            E_early,
+            E_late,
         )

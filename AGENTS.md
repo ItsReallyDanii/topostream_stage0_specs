@@ -1,10 +1,14 @@
 # AGENTS.md — Developer & Agent Workflow Guide
 
-Read [`agents/00_repo_rules.md`](agents/00_repo_rules.md) first for mandatory physics, CPU, schema, reproducibility, and code quality rules.
+Instructions for contributors and coding agents working in `topostream_stage0_specs`.
+
+## Repository Rules
+
+Read [`agents/00_repo_rules.md`](agents/00_repo_rules.md) first for mandatory physics, CPU, simulation, schema, reproducibility, and code quality rules.
 
 ## Setup
 
-Install the package with development dependencies (`pytest`, `ruff`, `mypy`, `pre-commit`):
+Install the package in editable mode with core and development dependencies (`pytest`, `pytest-cov`, `pyyaml`, `ruff`, `mypy`, `pre-commit`):
 
 ```bash
 pip install -e ".[dev]"
@@ -16,9 +20,11 @@ Install the Git pre-commit hooks so Ruff lint, Ruff format, and mypy run automat
 pre-commit install
 ```
 
-## Local Quality Checks
+## Local Quality Checks & CI Parity
 
-Run the full local verification suite before pushing or opening a pull request. Each `Makefile` target matches the configured pre-commit hooks and `pyproject.toml` settings:
+GitHub Actions (`.github/workflows/ci.yml`) runs the full test suite and frozen benchmark verification on every pull request and push to `main` using Python 3.12 (`requires-python = ">=3.10"`).
+
+Run the full local verification suite before pushing or opening/updating a pull request. Each `Makefile` target matches the configured pre-commit hooks and `pyproject.toml` settings:
 
 | Check | Make target | Equivalent command |
 |---|---|---|
@@ -26,6 +32,7 @@ Run the full local verification suite before pushing or opening a pull request. 
 | Formatting | `make format-check` | `ruff format --check src tests` |
 | Static type checking (`src/`) | `make typecheck` | `mypy src` |
 | Test suite | `make test` | `python -m pytest tests/ -v` |
+| Frozen benchmark regression suite | — | `python -m pytest tests/test_benchmark_stage1.py -v` |
 | All pre-commit hooks | — | `pre-commit run --all-files` |
 
 To auto-format files locally:
@@ -34,8 +41,18 @@ To auto-format files locally:
 ruff format src tests
 ```
 
+### What each test and benchmark command verifies
+
+- `pip install -e ".[dev]"`: Installs `topostream` in editable mode along with core dependencies (`numpy`, `scipy`, `numba`, `jsonschema`, `pyyaml`) and development dependencies (`pytest`, `pytest-cov`, `pyyaml`, `ruff`, `mypy`, `pre-commit`) defined in `pyproject.toml`.
+- `make test`: Runs `python -m pytest tests/ -v` across the full pytest suite.
+- `python -m pytest tests/test_benchmark_stage1.py -v`: Runs the Stage 1 benchmark regression suite, verifying committed `frozen/` SHA-256 hashes against `manifest.json`, schema/structural invariants, and live rerun token counts and scalar observables (`helicity`, `helicity_err` within `1e-6`).
+- `make benchmark-check` (optional same-machine check): Runs `python benchmarks/stage1_xy_single_sweep/run_benchmark.py --check`, comparing live rerun SHA-256 hashes against `manifest.json`. Per `benchmarks/stage1_xy_single_sweep/README.md`, byte-identical float64 hashes are only claimed on the same machine and package versions and are not enforced cross-platform in CI.
+
 ## Guardrails
 
 - Do not use `print()` in library code under `src/` (enforced by Ruff `T201`); use Python's `logging` module.
 - All functions under `src/` must have type annotations (enforced by `mypy` with `disallow_untyped_defs = true`).
 - Do not disable lint rules globally, add broad `# noqa` suppressions, or skip pre-commit hooks (`--no-verify`).
+- Run `make test` and `python -m pytest tests/test_benchmark_stage1.py -v` in strict mode; do not suppress non-zero exit codes or weaken test assertions to make checks pass.
+- Do not modify frozen benchmark artifacts under `benchmarks/stage1_xy_single_sweep/frozen/` or `benchmarks/stage1_xy_single_sweep/manifest.json` unless you are making an intentional, reviewed physics or benchmark change.
+- Never run `make benchmark-regenerate` in CI. Only run it locally when intentionally updating frozen benchmark references, and commit `frozen/` and `manifest.json` together.

@@ -23,10 +23,13 @@ import datetime
 import json
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from topostream.io.json_utils import json_default
 
 logger = logging.getLogger("topostream.cli")
 
@@ -106,10 +109,8 @@ def _run_single_sweep(
     config: dict | None = None,
 ) -> list[dict]:
     """Run simulation → extraction → pairing → emit tokens for one (L,T,seed)."""
-    from topostream.extract.vortices import extract_vortices
-    from topostream.extract.pairing import pair_vortices
+    from topostream.extract.pairing import extract_and_pair_tokens
     from topostream.metrics.clock import compute_psi6, compute_clock6_order
-    from topostream.io.schema_validate import validate_token
 
     logger.info("sweep: model=%s L=%d T=%.4f seed=%d", model, L, T, seed)
 
@@ -138,37 +139,23 @@ def _run_single_sweep(
 
     prov = _make_provenance(model, L, T, seed, sweep_index, config)
 
-    # 2. Extract vortices
-    vortex_tokens = extract_vortices(cfg, prov)
+    # 2-5. Extract vortices, pair, and schema-validate — FAIL LOUDLY on first error
+    def _on_validation_error(i: int, tok: dict, e: Exception) -> None:
+        logger.error("Schema validation FAILED on token %d: %s", i, e)
+        logger.error("Token: %s", json.dumps(tok, indent=2, default=str))
+        raise SystemExit(
+            f"FATAL: token {i} failed schema validation: {e}"
+        ) from e
 
-    # 3. Pair
-    vortices = [t for t in vortex_tokens if t["vortex"]["charge"] == +1]
-    antivortices = [t for t in vortex_tokens if t["vortex"]["charge"] == -1]
-    pair_result = pair_vortices(
-        vortices, antivortices, L, r_max=r_max, provenance=prov,
+    vortex_tokens, pair_result, all_tokens = extract_and_pair_tokens(
+        cfg, prov, L=L, r_max=r_max, on_validation_error=_on_validation_error,
     )
-
-    # 4. Collect all tokens
-    all_tokens: list[dict] = []
-    all_tokens.extend(vortex_tokens)
-    all_tokens.extend(pair_result["pairs"])
-
-    # 5. Schema-validate every token — FAIL LOUDLY on first error
-    for i, tok in enumerate(all_tokens):
-        try:
-            validate_token(tok)
-        except Exception as e:
-            logger.error("Schema validation FAILED on token %d: %s", i, e)
-            logger.error("Token: %s", json.dumps(tok, indent=2, default=str))
-            raise SystemExit(
-                f"FATAL: token {i} failed schema validation: {e}"
-            ) from e
 
     # 6. Write tokens to JSONL
     tokens_file = output_dir / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
     with tokens_file.open("w") as f:
         for tok in all_tokens:
-            f.write(json.dumps(tok, default=_json_default) + "\n")
+            f.write(json.dumps(tok, default=json_default) + "\n")
 
     # 7. Write summary JSON (for metric aggregation)
     upsilon = result["helicity"]
@@ -208,7 +195,7 @@ def _run_single_sweep(
 
     summary_file = output_dir / f"summary_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.json"
     with summary_file.open("w") as f:
-        json.dump(summary, f, indent=2, default=_json_default)
+        json.dump(summary, f, indent=2, default=json_default)
 
     logger.info(
         "  → %d vortex tokens, %d pair tokens, Υ=%.4f, %s=%.4f",
@@ -217,16 +204,6 @@ def _run_single_sweep(
     )
 
     return all_tokens
-
-
-def _json_default(obj: Any) -> Any:
-    if isinstance(obj, np.integer):
-        return int(obj)
-    if isinstance(obj, np.floating):
-        return float(obj)
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 
 
 # ===================================================================
@@ -288,7 +265,7 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
                         )
                         with delta_file.open("w") as f:
                             for d in deltas:
-                                f.write(json.dumps(d, default=_json_default) + "\n")
+                                f.write(json.dumps(d, default=json_default) + "\n")
 
                     current_state["T"] = T
                     prev_state[prev_key] = current_state
@@ -360,6 +337,37 @@ def cmd_validate(args: argparse.Namespace) -> None:
                 total, len(jsonl_files))
 
 
+def _save_temperature_plot(
+    plt: Any,
+    grouped: dict[tuple[str, int], list[dict]],
+    output_path: Path,
+    *,
+    ylabel: str,
+    title: str,
+    y_fn: Callable[[dict], float],
+    label_fn: Callable[[str, int, list[dict]], str] | None = None,
+    vline: tuple[float, str] | None = None,
+) -> None:
+    """Render and save a grouped metric-vs-temperature figure."""
+    fig, ax = plt.subplots(figsize=(8, 5))
+    for (model, L), data in sorted(grouped.items()):
+        data.sort(key=lambda x: x["T"])
+        Ts = [d["T"] for d in data]
+        ys = [y_fn(d) for d in data]
+        label = label_fn(model, L, data) if label_fn is not None else f"{model} L={L}"
+        ax.plot(Ts, ys, "o-", markersize=3, label=label)
+    if vline is not None:
+        ax.axvline(vline[0], color="gray", linestyle="--", alpha=0.5, label=vline[1])
+    ax.set_xlabel("T")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150)
+    plt.close(fig)
+    logger.info("Saved: %s", output_path)
+
+
 def cmd_plot(args: argparse.Namespace) -> None:
     """Generate metric plots from results summaries."""
     results_dir = Path(args.results_dir)
@@ -393,77 +401,34 @@ def cmd_plot(args: argparse.Namespace) -> None:
     for s in summaries:
         grouped[(s["model"], s["L"])].append(s)
 
-    # Plot Υ vs T
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for (model, L), data in sorted(grouped.items()):
-        data.sort(key=lambda x: x["T"])
-        Ts = [d["T"] for d in data]
-        Ys = [d["upsilon"] for d in data]
-        ax.plot(Ts, Ys, "o-", markersize=3, label=f"{model} L={L}")
-    ax.axvline(0.893, color="gray", linestyle="--", alpha=0.5, label="T_BKT ≈ 0.893")
-    ax.set_xlabel("T")
-    ax.set_ylabel("Υ(L,T)")
-    ax.set_title("Helicity modulus vs Temperature")
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(output_dir / "helicity_vs_T.png", dpi=150)
-    plt.close(fig)
-    logger.info("Saved: %s", output_dir / "helicity_vs_T.png")
-
-    # Plot ρ vs T
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for (model, L), data in sorted(grouped.items()):
-        data.sort(key=lambda x: x["T"])
-        Ts = [d["T"] for d in data]
-        rhos = [d["rho"] for d in data]
-        ax.plot(Ts, rhos, "o-", markersize=3, label=f"{model} L={L}")
-    ax.set_xlabel("T")
-    ax.set_ylabel("ρ(T)")
-    ax.set_title("Vortex density vs Temperature")
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(output_dir / "vortex_density_vs_T.png", dpi=150)
-    plt.close(fig)
-    logger.info("Saved: %s", output_dir / "vortex_density_vs_T.png")
-
-    # Plot model-aware primary order parameter vs T.
-    # Uses summary["primary_order_value"] which is set per-model:
-    #   clock6 → clock6_order (the meaningful discriminant)
-    #   XY     → psi6_mag     (kept as the XY diagnostic default)
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for (model, L), data in sorted(grouped.items()):
-        data.sort(key=lambda x: x["T"])
-        Ts = [d["T"] for d in data]
-        ys = [d.get("primary_order_value", d.get("psi6_mag", 0)) for d in data]
-        op_name = data[0].get("primary_order_name", "psi6_mag") if data else "psi6_mag"
-        ax.plot(Ts, ys, "o-", markersize=3, label=f"{model} L={L} ({op_name})")
-    ax.set_xlabel("T")
-    ax.set_ylabel("primary order parameter")
-    ax.set_title("Order parameter vs Temperature (model-aware)")
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(output_dir / "order_parameter_vs_T.png", dpi=150)
-    plt.close(fig)
-    logger.info("Saved: %s", output_dir / "order_parameter_vs_T.png")
-
-    # Plot |ψ₆| vs T — diagnostic only.
-    # NOTE: For clock6, |ψ₆| ≈ 1 by algebra for all discrete configs and
-    # does NOT discriminate temperature.  This plot is kept as a diagnostic
-    # cross-check, not as a primary observable.
-    fig, ax = plt.subplots(figsize=(8, 5))
-    for (model, L), data in sorted(grouped.items()):
-        data.sort(key=lambda x: x["T"])
-        Ts = [d["T"] for d in data]
-        psi6s = [d.get("psi6_mag", 0) for d in data]
-        ax.plot(Ts, psi6s, "o-", markersize=3, label=f"{model} L={L}")
-    ax.set_xlabel("T")
-    ax.set_ylabel("|ψ₆|(T)")
-    ax.set_title("|ψ₆| vs Temperature — DIAGNOSTIC (not primary for clock6)")
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(output_dir / "psi6_vs_T_diagnostic.png", dpi=150)
-    plt.close(fig)
-    logger.info("Saved: %s", output_dir / "psi6_vs_T_diagnostic.png")
+    _save_temperature_plot(
+        plt, grouped, output_dir / "helicity_vs_T.png",
+        ylabel="Υ(L,T)",
+        title="Helicity modulus vs Temperature",
+        y_fn=lambda d: d["upsilon"],
+        vline=(0.893, "T_BKT ≈ 0.893"),
+    )
+    _save_temperature_plot(
+        plt, grouped, output_dir / "vortex_density_vs_T.png",
+        ylabel="ρ(T)",
+        title="Vortex density vs Temperature",
+        y_fn=lambda d: d["rho"],
+    )
+    _save_temperature_plot(
+        plt, grouped, output_dir / "order_parameter_vs_T.png",
+        ylabel="primary order parameter",
+        title="Order parameter vs Temperature (model-aware)",
+        y_fn=lambda d: d.get("primary_order_value", d.get("psi6_mag", 0)),
+        label_fn=lambda model, L, data: (
+            f"{model} L={L} ({data[0].get('primary_order_name', 'psi6_mag') if data else 'psi6_mag'})"
+        ),
+    )
+    _save_temperature_plot(
+        plt, grouped, output_dir / "psi6_vs_T_diagnostic.png",
+        ylabel="|ψ₆|(T)",
+        title="|ψ₆| vs Temperature — DIAGNOSTIC (not primary for clock6)",
+        y_fn=lambda d: d.get("psi6_mag", 0),
+    )
 
     logger.info("plot: %d figures saved to %s", 4, output_dir)
 

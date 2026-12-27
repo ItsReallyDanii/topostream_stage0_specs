@@ -29,6 +29,8 @@ from topostream.simulate._mc_common import (
     _make_rng_state,
     _metropolis_sweep_core,
     _run_mc,
+    _run_xy_sweeps,
+    _total_energy,
 )
 
 

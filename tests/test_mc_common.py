@@ -40,6 +40,8 @@ from topostream.simulate._mc_common import (
     _metropolis_sweep_core,
     _project_clock6,
     _run_mc,
+    _run_xy_sweeps,
+    _total_energy,
     _wrap,
     _xorshift_int,
     _xorshift_next,
@@ -209,6 +211,8 @@ class TestSharedClockAngles:
 class TestSweepCoreAndEquivalence:
     def test_metropolis_sweep_core_is_jitted(self):
         assert isinstance(_metropolis_sweep_core, numba.core.registry.CPUDispatcher)
+        assert isinstance(_total_energy, numba.core.registry.CPUDispatcher)
+        assert isinstance(_run_xy_sweeps, numba.core.registry.CPUDispatcher)
 
     def test_xy_wrapper_matches_core_bit_for_bit(self):
         L, T, J, seed = 8, 0.9, 1.0, 42
@@ -265,13 +269,18 @@ class TestSweepCoreAndEquivalence:
 
         assert len(res["configs"]) == len(expected_configs)
         for c_got, c_exp in zip(res["configs"], expected_configs):
-            np.testing.assert_array_equal(c_got, c_exp)
-        np.testing.assert_array_equal(res["energy_per_spin"], expected_energy)
+            np.testing.assert_allclose(c_got, c_exp, atol=1e-12, rtol=0.0)
+        np.testing.assert_allclose(
+            res["energy_per_spin"], expected_energy, atol=1e-12, rtol=0.0
+        )
         assert res["provenance"]["model"] == "XY"
         assert res["provenance"]["schema_version"] == "1.1.0"
 
-        # Repeated run must be bit-for-bit identical including helicity
+        # Repeated run must be bit-for-bit identical including configs, energies, and helicity
         res2 = run_xy(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
+        for c1, c2 in zip(res["configs"], res2["configs"]):
+            np.testing.assert_array_equal(c1, c2)
+        np.testing.assert_array_equal(res["energy_per_spin"], res2["energy_per_spin"])
         assert res["helicity"] == res2["helicity"]
         assert res["helicity_err"] == res2["helicity_err"]
 
@@ -301,8 +310,11 @@ class TestSweepCoreAndEquivalence:
         assert res["provenance"]["model"] == "clock6"
         assert res["provenance"]["schema_version"] == "1.1.0"
 
-        # Repeated run must be bit-for-bit identical including helicity
+        # Repeated run must be bit-for-bit identical including configs, energies, and helicity
         res2 = run_clock6(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
+        for c1, c2 in zip(res["configs"], res2["configs"]):
+            np.testing.assert_array_equal(c1, c2)
+        np.testing.assert_array_equal(res["energy_per_spin"], res2["energy_per_spin"])
         assert res["helicity"] == res2["helicity"]
         assert res["helicity_err"] == res2["helicity_err"]
 
@@ -329,5 +341,17 @@ class TestSweepCoreAndEquivalence:
                 N_equil=1,
                 N_meas=1,
                 N_thin=1,
+                seed=42,
+            )
+        with pytest.raises(ValueError, match="N_thin must be"):
+            _run_mc(
+                model="XY",
+                init_fn=init_config,
+                L=8,
+                T=1.0,
+                J=1.0,
+                N_equil=1,
+                N_meas=1,
+                N_thin=0,
                 seed=42,
             )

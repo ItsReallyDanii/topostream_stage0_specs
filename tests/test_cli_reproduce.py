@@ -428,3 +428,236 @@ class TestSummaryContract:
         cmd_plot(args)
         # order_parameter_vs_T.png must be produced
         assert (figs_dir / "order_parameter_vs_T.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# Parallel reproduce (--workers)
+# ---------------------------------------------------------------------------
+
+def _sha256_tree(root: Path) -> dict[str, str]:
+    """Return {relative_path: sha256_hex} for all files under *root*."""
+    import hashlib
+
+    digests: dict[str, str] = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_file():
+            h = hashlib.sha256(p.read_bytes()).hexdigest()
+            digests[str(p.relative_to(root))] = h
+    return digests
+
+
+class TestParallelReproduce:
+    """Tests for ProcessPoolExecutor parallelization and --workers handling."""
+
+    def test_parser_workers_flag(self):
+        parser = _build_parser()
+        args_default = parser.parse_args(["reproduce", "--config", "configs/default.yaml"])
+        assert args_default.workers is None
+
+        args_four = parser.parse_args(
+            ["reproduce", "--config", "configs/default.yaml", "--workers", "4"]
+        )
+        assert args_four.workers == 4
+
+    @pytest.mark.parametrize("bad_value", ["0", "-1", "-5", "abc"])
+    def test_parser_rejects_invalid_workers(self, bad_value):
+        parser = _build_parser()
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(
+                ["reproduce", "--config", "configs/default.yaml", "--workers", bad_value]
+            )
+        assert exc_info.value.code != 0
+
+    def test_resolve_workers_precedence_and_capping(self, monkeypatch):
+        from topostream.cli import _resolve_workers
+
+        monkeypatch.setattr("os.cpu_count", lambda: 8)
+
+        # CLI overrides YAML config
+        assert _resolve_workers(2, {"workers": 6}, total_runs=10) == 2
+        # YAML config overrides os.cpu_count()
+        assert _resolve_workers(None, {"workers": 3}, total_runs=10) == 3
+        # Defaults to os.cpu_count() capped at total_runs
+        assert _resolve_workers(None, {}, total_runs=10) == 8
+        assert _resolve_workers(None, {}, total_runs=4) == 4
+        # Explicit workers also capped at total_runs (min 1)
+        assert _resolve_workers(6, {}, total_runs=2) == 2
+        assert _resolve_workers(4, {}, total_runs=0) == 1
+
+    @pytest.mark.parametrize("bad_workers", [0, -1, True, False, "2", 1.5])
+    def test_resolve_workers_rejects_invalid_values(self, bad_workers):
+        from topostream.cli import _resolve_workers
+
+        with pytest.raises(ValueError):
+            _resolve_workers(None, {"workers": bad_workers}, total_runs=4)
+
+    def test_invalid_yaml_workers_fails_fast(self, tmp_path):
+        import types
+        import yaml
+        from topostream.cli import cmd_reproduce
+
+        cfg_path = tmp_path / "bad_workers.yaml"
+        cfg_path.write_text(yaml.safe_dump({
+            "schema_version": "1.1.0",
+            "models": ["XY"],
+            "L_values": [8],
+            "T_range": {"start": 0.7, "stop": 0.9, "n_points": 2},
+            "seeds": [42],
+            "N_equil": 20,
+            "N_meas": 40,
+            "N_thin": 20,
+            "workers": 0,
+            "output_dir": str(tmp_path / "out"),
+        }))
+        args = types.SimpleNamespace(config=str(cfg_path), workers=None)
+        with pytest.raises(SystemExit):
+            cmd_reproduce(args)
+
+    def test_build_sweep_jobs_canonical_order(self):
+        from topostream.cli import _build_sweep_jobs
+
+        jobs = _build_sweep_jobs(
+            models=["XY", "clock6"],
+            L_values=[8, 16],
+            seeds=[42, 43],
+            T_list=[0.5, 1.0],
+            r_max_policy="L/4",
+        )
+        assert len(jobs) == 16
+        assert [j[0] for j in jobs] == list(range(16))
+        # First sweep: XY, L=8, r_max=2.0, seed=42, T=0.5
+        assert jobs[0] == (0, "XY", 8, 2.0, 42, 0.5)
+        # Second sweep increments T first
+        assert jobs[1] == (1, "XY", 8, 2.0, 42, 1.0)
+        # Third sweep increments seed
+        assert jobs[2] == (2, "XY", 8, 2.0, 43, 0.5)
+        # Last sweep: clock6, L=16, r_max=4.0, seed=43, T=1.0
+        assert jobs[-1] == (15, "clock6", 16, 4.0, 43, 1.0)
+
+    def test_workers_one_runs_inline_without_pool(self, config_path, monkeypatch):
+        import types
+        from topostream.cli import cmd_reproduce
+
+        def _forbid_pool(*args, **kwargs):
+            raise AssertionError("ProcessPoolExecutor must not be created when workers == 1")
+
+        monkeypatch.setattr("topostream.cli.ProcessPoolExecutor", _forbid_pool)
+
+        args = types.SimpleNamespace(config=str(config_path), workers=1)
+        cmd_reproduce(args)
+
+    def test_parallel_uses_spawn_context(self, config_path, monkeypatch):
+        import types
+        from concurrent.futures import ProcessPoolExecutor as RealExecutor
+        from topostream.cli import cmd_reproduce
+
+        observed_start_methods: list[str] = []
+
+        def _recording_executor(*args, **kwargs):
+            mp_ctx = kwargs.get("mp_context")
+            assert mp_ctx is not None, "ProcessPoolExecutor must receive mp_context"
+            observed_start_methods.append(mp_ctx.get_start_method())
+            return RealExecutor(*args, **kwargs)
+
+        monkeypatch.setattr("topostream.cli.ProcessPoolExecutor", _recording_executor)
+
+        args = types.SimpleNamespace(config=str(config_path), workers=2)
+        cmd_reproduce(args)
+        assert observed_start_methods == ["spawn"]
+
+    def test_sha256_parity_workers_1_vs_4(self, tmp_path):
+        """--workers 1 and --workers 4 must produce 100% SHA-256 identical outputs."""
+        import types
+        import yaml
+        from topostream.cli import cmd_reproduce
+
+        def _write_cfg(out_dir: Path, workers_cfg: int | None = None) -> Path:
+            cfg = {
+                "schema_version": "1.1.0",
+                "models": ["XY", "clock6"],
+                "L_values": [8],
+                "T_range": {"start": 0.6, "stop": 1.2, "n_points": 3},
+                "seeds": [42, 43],
+                "N_equil": 30,
+                "N_meas": 60,
+                "N_thin": 30,
+                "r_max_policy": "L/4",
+                "output_dir": str(out_dir),
+            }
+            if workers_cfg is not None:
+                cfg["workers"] = workers_cfg
+            p = tmp_path / f"cfg_{out_dir.name}.yaml"
+            p.write_text(yaml.safe_dump(cfg))
+            return p
+
+        out_seq = tmp_path / "out_seq"
+        out_par = tmp_path / "out_par"
+        cfg_seq = _write_cfg(out_seq)
+        cfg_par = _write_cfg(out_par)
+
+        cmd_reproduce(types.SimpleNamespace(config=str(cfg_seq), workers=1))
+        cmd_reproduce(types.SimpleNamespace(config=str(cfg_par), workers=4))
+
+        seq_digests = _sha256_tree(out_seq)
+        par_digests = _sha256_tree(out_par)
+
+        assert seq_digests.keys() == par_digests.keys()
+        # Verify all expected artifact categories were emitted
+        names = set(seq_digests.keys())
+        assert any(n.endswith(".npy") for n in names)
+        assert any(n.startswith("tokens_") and not n.startswith("tokens_aggregated_") for n in names)
+        assert any(n.startswith("summary_") and n.endswith(".json") for n in names)
+        assert any(n.startswith("deltas_") and n.endswith(".jsonl") for n in names)
+        assert any(n.startswith("aggregate_") and n.endswith(".json") for n in names)
+        assert any(n.startswith("tokens_aggregated_") and n.endswith(".jsonl") for n in names)
+
+        mismatches = {
+            k: (seq_digests[k], par_digests[k])
+            for k in seq_digests
+            if seq_digests[k] != par_digests[k]
+        }
+        assert mismatches == {}, f"SHA-256 mismatches between --workers 1 and --workers 4: {mismatches}"
+
+    def test_worker_failure_propagates_and_skips_aggregation(self, tmp_path):
+        """A failing worker sweep exits non-zero and skips aggregate_results_dir."""
+        import types
+        import yaml
+        from topostream.cli import cmd_reproduce
+
+        out_dir = tmp_path / "out_fail"
+        cfg_path = tmp_path / "fail_cfg.yaml"
+        cfg_path.write_text(yaml.safe_dump({
+            "schema_version": "1.1.0",
+            "models": ["XY", "INVALID_MODEL"],
+            "L_values": [8],
+            "T_range": {"start": 0.7, "stop": 0.9, "n_points": 2},
+            "seeds": [42],
+            "N_equil": 20,
+            "N_meas": 40,
+            "N_thin": 20,
+            "r_max_policy": "L/4",
+            "output_dir": str(out_dir),
+        }))
+
+        args = types.SimpleNamespace(config=str(cfg_path), workers=2)
+        with pytest.raises(SystemExit) as exc_info:
+            cmd_reproduce(args)
+
+        assert exc_info.value.code != 0
+        # Aggregation must not have run
+        assert list(out_dir.glob("aggregate_*.json")) == []
+        assert list(out_dir.glob("tokens_aggregated_*.jsonl")) == []
+
+    def test_worker_converts_system_exit_to_runtime_error(self, tmp_path, monkeypatch):
+        """Schema validation SystemExit in worker is converted to RuntimeError for clean IPC."""
+        from topostream.cli import _run_sweep_worker
+
+        def _boom(**kwargs):
+            raise SystemExit("FATAL: token 0 failed schema validation: boom")
+
+        monkeypatch.setattr("topostream.cli._run_single_sweep", _boom)
+
+        job = (0, "XY", 8, 2.0, 42, 0.9)
+        with pytest.raises(RuntimeError, match="Sweep failed for model=XY"):
+            _run_sweep_worker(job, 10, 20, 10, str(tmp_path), {})
+

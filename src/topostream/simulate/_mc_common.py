@@ -188,6 +188,122 @@ def _metropolis_sweep_core(
     return energy / n_sites
 
 
+@numba.njit
+def _total_energy(
+    cos_t: np.ndarray,
+    sin_t: np.ndarray,
+    L: int,
+    J: float,
+) -> float:
+    """Compute total lattice energy from cached site cos/sin arrays."""
+    energy = 0.0
+    for i in range(L):
+        ip = i + 1
+        if ip == L:
+            ip = 0
+        for j in range(L):
+            jp = j + 1
+            if jp == L:
+                jp = 0
+            c_ij = cos_t[i, j]
+            s_ij = sin_t[i, j]
+            energy -= J * (c_ij * cos_t[i, jp] + s_ij * sin_t[i, jp])
+            energy -= J * (c_ij * cos_t[ip, j] + s_ij * sin_t[ip, j])
+    return energy
+
+
+@numba.njit
+def _run_xy_sweeps(
+    theta: np.ndarray,
+    cos_t: np.ndarray,
+    sin_t: np.ndarray,
+    order: np.ndarray,
+    L: int,
+    T: float,
+    J: float,
+    rng_state: np.ndarray,
+    step_size: float,
+    n_sweeps: int,
+    track_energy: bool,
+    energy: float,
+    energies_out: np.ndarray,
+) -> float:
+    """Run ``n_sweeps`` XY Metropolis sweeps in place using cached site trig values.
+
+    Reuses the preallocated ``order`` buffer, updates ``theta``, ``cos_t``, and
+    ``sin_t`` in place, wraps accepted angles with ``math.atan2(s_new, c_new)``,
+    and tracks total energy incrementally when ``track_energy`` is True.
+    """
+    n_sites = L * L
+
+    for sweep in range(n_sweeps):
+        # Reset and Fisher-Yates shuffle site visit order (exact xorshift64 sequence)
+        for m in range(n_sites):
+            order[m] = m
+        for k in range(n_sites - 1, 0, -1):
+            j_idx = _xorshift_int(rng_state, k + 1)
+            order[k], order[j_idx] = order[j_idx], order[k]
+
+        for idx in range(n_sites):
+            site = order[idx]
+            i = site // L
+            j = site % L
+
+            # Nearest neighbours with PBC
+            ip = i + 1
+            if ip == L:
+                ip = 0
+            im = i - 1
+            if im < 0:
+                im = L - 1
+            jp = j + 1
+            if jp == L:
+                jp = 0
+            jm = j - 1
+            if jm < 0:
+                jm = L - 1
+
+            theta_old = theta[i, j]
+
+            # Propose: dtheta = step_size × (2 × rand − 1)
+            r1 = _xorshift_uniform(rng_state)
+            dtheta_prop = step_size * (2.0 * r1 - 1.0)
+            raw_new = theta_old + dtheta_prop
+            s_new = math.sin(raw_new)
+            c_new = math.cos(raw_new)
+
+            c_old = cos_t[i, j]
+            s_old = sin_t[i, j]
+            sum_c = cos_t[ip, j] + cos_t[im, j] + cos_t[i, jp] + cos_t[i, jm]
+            sum_s = sin_t[ip, j] + sin_t[im, j] + sin_t[i, jp] + sin_t[i, jm]
+
+            # Match exact dE sign convention of _metropolis_sweep_core:
+            # dE = -J * sum_nn [cos(theta_old - theta_k) - cos(theta_new - theta_k)]
+            dE = -J * ((c_old - c_new) * sum_c + (s_old - s_new) * sum_s)
+
+            # Metropolis accept / reject
+            accepted = False
+            if dE < 0.0:
+                accepted = True
+            else:
+                r2 = _xorshift_uniform(rng_state)
+                if r2 < math.exp(-dE / T):
+                    accepted = True
+
+            if accepted:
+                # Normative angle wrap: arctan2(sin(raw_new), cos(raw_new))
+                theta[i, j] = math.atan2(s_new, c_new)
+                cos_t[i, j] = c_new
+                sin_t[i, j] = s_new
+                if track_energy:
+                    energy -= dE
+
+        if track_energy:
+            energies_out[sweep] = energy / n_sites
+
+    return energy
+
+
 # ===================================================================
 # Shared Python helpers & MC run driver
 # ===================================================================
@@ -244,37 +360,85 @@ def _run_mc(
 ) -> dict[str, Any]:
     """Shared Metropolis Monte Carlo run driver for XY and Clock6 models.
 
-    Performs parameter validation, RNG state setup, equilibration sweeps,
-    thinned measurement sampling, thermalization checks, helicity calculation,
-    and provenance assembly.
+    Performs parameter validation, RNG state setup, equilibration and thinned
+    measurement sweeps (using batched cached-trig sweeps with incremental
+    energy tracking for continuous XY, and exact per-sweep projection for
+    discrete Clock6), thermalization checks, helicity calculation, and
+    provenance assembly.
     """
     if L < 8:
         raise ValueError(f"L must be ≥ 8; got {L}")
     if T <= 0:
         raise ValueError(f"T must be > 0; got {T}")
+    if N_thin < 1:
+        raise ValueError(f"N_thin must be ≥ 1; got {N_thin}")
 
     # --- Initialise ---
     theta = init_fn(L, seed)
     rng_state = _make_rng_state(seed)
     allowed_arr = _EMPTY_ALLOWED if allowed is None else allowed
 
-    # --- Equilibration ---
-    for _ in range(N_equil):
-        _metropolis_sweep_core(
-            theta, L, T, J, rng_state, _STEP_SIZE, project_clock, allowed_arr
-        )
-
-    # --- Measurement ---
     configs: list[np.ndarray] = []
-    energy_trace: list[float] = []
 
-    for sweep_idx in range(N_meas):
-        e = _metropolis_sweep_core(
-            theta, L, T, J, rng_state, _STEP_SIZE, project_clock, allowed_arr
-        )
-        energy_trace.append(e)
-        if sweep_idx % N_thin == 0:
+    if project_clock:
+        # Discrete Clock6: exact per-sweep evaluation preserves dE == 0
+        # RNG draw parity with _metropolis_sweep_clock6.
+        for _ in range(N_equil):
+            _metropolis_sweep_core(
+                theta, L, T, J, rng_state, _STEP_SIZE, True, allowed_arr
+            )
+
+        energy_trace: list[float] = []
+        for sweep_idx in range(N_meas):
+            e = _metropolis_sweep_core(
+                theta, L, T, J, rng_state, _STEP_SIZE, True, allowed_arr
+            )
+            energy_trace.append(e)
+            if sweep_idx % N_thin == 0:
+                configs.append(theta.copy())
+    else:
+        # Continuous XY: batched cached-trig sweeps with incremental energy tracking.
+        cos_t = np.cos(theta)
+        sin_t = np.sin(theta)
+        order = np.empty(L * L, dtype=np.int64)
+
+        # --- Equilibration ---
+        if N_equil > 0:
+            empty_energies = np.empty(0, dtype=np.float64)
+            _run_xy_sweeps(
+                theta, cos_t, sin_t, order, L, T, J, rng_state, _STEP_SIZE,
+                N_equil, False, 0.0, empty_energies,
+            )
+
+        # --- Measurement ---
+        energy_arr = np.empty(max(N_meas, 0), dtype=np.float64)
+
+        if N_meas > 0:
+            energy = _total_energy(cos_t, sin_t, L, J)
+
+            # Sweep 0: always captured because 0 % N_thin == 0
+            energy = _run_xy_sweeps(
+                theta, cos_t, sin_t, order, L, T, J, rng_state, _STEP_SIZE,
+                1, True, energy, energy_arr[0:1],
+            )
             configs.append(theta.copy())
+
+            done = 1
+            while done < N_meas:
+                remaining = N_meas - done
+                chunk = N_thin if remaining >= N_thin else remaining
+                # Refresh energy from cached (cos_t, sin_t) at chunk boundaries
+                # to bound floating-point drift on long chains.
+                energy = _total_energy(cos_t, sin_t, L, J)
+                energy = _run_xy_sweeps(
+                    theta, cos_t, sin_t, order, L, T, J, rng_state, _STEP_SIZE,
+                    chunk, True, energy, energy_arr[done : done + chunk],
+                )
+                done += chunk
+                if remaining >= N_thin:
+                    configs.append(theta.copy())
+
+        energy_trace = energy_arr.tolist()
 
     # --- Thermalization check (SPEC_UQ §4) ---
     _check_thermalization(energy_trace)

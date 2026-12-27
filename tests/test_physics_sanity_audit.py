@@ -27,6 +27,7 @@ import numpy as np
 import pytest
 
 from topostream.extract.vortices import extract_vortices
+from topostream.io.json_utils import json_default
 from topostream.metrics.clock import compute_psi6
 from topostream.simulate.clock6_numba import run_clock6
 
@@ -177,17 +178,7 @@ class TestJSONRoundTrip:
     def test_diag_dict_is_json_serialisable(self):
         """Diagnostic dicts must survive JSON round-trip."""
         d = _quick_diag("XY", L=8, T=1.0)
-        text = json.dumps(d, default=_json_default)
+        text = json.dumps(d, default=json_default)
         loaded = json.loads(text)
         assert loaded["model"] == "XY"
         assert loaded["T"] == pytest.approx(1.0)
-
-
-def _json_default(obj):
-    if isinstance(obj, (np.integer,)):
-        return int(obj)
-    if isinstance(obj, (np.floating,)):
-        return float(obj)
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    raise TypeError(f"Cannot serialise {type(obj)}")

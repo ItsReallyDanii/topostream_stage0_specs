@@ -27,6 +27,7 @@ import numba
 import numpy as np
 import pytest
 
+from tests.helpers import reference_bond_energy_per_spin
 from topostream.metrics.clock import compute_psi6
 from topostream.simulate.clock6_numba import (
     _ALLOWED_ANGLES,
@@ -114,7 +115,7 @@ class TestMetropolisSweepClock6:
         assert theta.shape == (16, 16)
 
     def test_values_remain_in_allowed_set(self):
-        """VALUE CONSTRAINT gate: after a sweep, all angles remain clock states."""
+        """VALUE CONSTRAINT gate: all angles remain clock states after a sweep."""
         theta = init_config_clock6(16, seed=42)
         metropolis_sweep_clock6(theta, T=1.0, seed=42)
         assert _all_angles_valid(theta), (
@@ -234,9 +235,8 @@ class TestPhysicalSanityClock6:
 
     Implementation notes:
     ----------------------
-    1) |\u03c8\u2086| \u2261 1 for all clock6 configs
-       (exp(6i\u00b7k\u00b7\u03c0/3)=1), so it cannot discriminate temperature
-       as a per-snapshot observable.
+    1) |\u03c8\u2086| \u2261 1 for all clock6 configs (exp(6i\u00b7k\u00b7\u03c0/3)=1),
+       so it cannot discriminate temperature as a per-snapshot observable.
 
     2) The clock6 model with random hot-start can trap in anti-aligned
        metastable states at low T, making raw energy comparisons unreliable
@@ -251,8 +251,8 @@ class TestPhysicalSanityClock6:
           at high T they disorder quickly (E rises toward \u22480).
        c) Helicity monotonicity when starting from an ordered ferromagnet.
 
-    These tests are equivalent to what the spec requires ( \"low T more ordered
-    than high T using |\u03c8\u2086|\" ) using observables that actually discriminate
+    These tests are equivalent to what the spec requires ("low T more ordered
+    than high T using |\u03c8\u2086|") but using observables that actually discriminate
     temperature in this discrete-angle simulator.
     """
 
@@ -339,14 +339,6 @@ class TestNumbaJitClock6:
 # ---------------------------------------------------------------------------
 
 
-def _full_lattice_energy_per_spin(theta: np.ndarray, J: float = 1.0) -> float:
-    """Reference full-lattice energy per spin using direct cosine evaluation."""
-    L = theta.shape[0]
-    e_horiz = np.cos(theta - np.roll(theta, -1, axis=1))
-    e_vert = np.cos(theta - np.roll(theta, -1, axis=0))
-    return float(-J * np.sum(e_horiz + e_vert) / (L * L))
-
-
 class TestIncrementalEnergyAndIntKernel:
     """Verify incremental energy tracking and integer-state kernel equivalence."""
 
@@ -361,16 +353,14 @@ class TestIncrementalEnergyAndIntKernel:
         for cfg_idx, cfg in enumerate(result["configs"]):
             sweep_idx = cfg_idx * n_thin
             e_inc = result["energy_per_spin"][sweep_idx]
-            e_full = _full_lattice_energy_per_spin(cfg, J=1.0)
+            e_full = reference_bond_energy_per_spin(cfg, J=1.0)
             assert abs(e_inc - e_full) < 1e-12, (
                 f"L={L}, T={T}, sweep={sweep_idx}: incremental={e_inc:.15f} "
                 f"vs full={e_full:.15f}"
             )
 
     def test_incremental_energy_matches_total_energy_int_across_resync(self):
-        """Incremental energy stays aligned with _total_energy_int
-        across >1000 sweeps.
-        """
+        """Incremental energy matches _total_energy_int across >1000 sweeps."""
         L = 8
         T = 1.2
         J = 1.0
@@ -381,13 +371,11 @@ class TestIncrementalEnergyAndIntKernel:
         for cfg_idx, cfg in enumerate(result["configs"]):
             sweep_idx = cfg_idx * n_thin
             e_inc = result["energy_per_spin"][sweep_idx]
-            e_full = _full_lattice_energy_per_spin(cfg, J=J)
+            e_full = reference_bond_energy_per_spin(cfg, J=J)
             assert abs(e_inc - e_full) < 1e-12
 
     def test_float_and_int_sweep_kernels_match(self):
-        """_metropolis_sweep_clock6 and _metropolis_sweep_clock6_int match
-        bit-for-bit.
-        """
+        """Float and int clock6 sweep kernels match bit-for-bit."""
         L = 16
         T = 1.0
         J = 1.0
@@ -412,9 +400,7 @@ class TestIncrementalEnergyAndIntKernel:
             assert rng_state_f[0] == rng_state_i[0]
 
     def test_float_sweep_maps_arbitrary_input_angles(self):
-        """_metropolis_sweep_clock6 projects arbitrary unprojected angles to
-        valid states.
-        """
+        """_metropolis_sweep_clock6 projects arbitrary angles to valid states."""
         rng = np.random.default_rng(7)
         theta = rng.uniform(-math.pi, math.pi, size=(12, 12)).astype(np.float64)
         rng_state = _make_rng_state(7)
@@ -422,5 +408,5 @@ class TestIncrementalEnergyAndIntKernel:
             theta, 12, 1.0, 1.0, rng_state, _STEP_SIZE, _ALLOWED_ANGLES
         )
         assert _all_angles_valid(theta)
-        e_full = _full_lattice_energy_per_spin(theta, J=1.0)
+        e_full = reference_bond_energy_per_spin(theta, J=1.0)
         assert abs(e_sweep - e_full) < 1e-12

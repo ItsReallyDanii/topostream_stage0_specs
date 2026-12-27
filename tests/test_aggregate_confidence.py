@@ -20,76 +20,17 @@ import math
 import tempfile
 from pathlib import Path
 
-import jsonschema
 import numpy as np
 import pytest
 
+from tests.helpers import make_provenance, make_vortex_token
 from topostream.aggregate.confidence import (
     aggregate_results_dir,
     compute_condition_aggregate,
     compute_per_vortex_confidence,
     minimum_image_distance,
 )
-
-# ---------------------------------------------------------------------------
-# Schema fixture
-# ---------------------------------------------------------------------------
-
-SCHEMA_PATH = (
-    Path(__file__).parent.parent / "schemas" / "topology_event_stream.schema.json"
-)
-
-with SCHEMA_PATH.open() as _f:
-    _SCHEMA = json.load(_f)
-
-
-def _prov(
-    model: str = "XY",
-    L: int = 16,
-    T: float = 0.9,
-    seed: int = 42,
-    sweep_index: int = 0,
-) -> dict:
-    return {
-        "model": model,
-        "L": L,
-        "T": T,
-        "seed": seed,
-        "sweep_index": sweep_index,
-        "schema_version": "1.1.0",
-    }
-
-
-def _make_vortex_token(
-    x: float,
-    y: float,
-    charge: int,
-    seed: int,
-    model: str = "XY",
-    L: int = 16,
-    T: float = 0.9,
-    strength: float = 1.0,
-    confidence: float = 1.0,
-) -> dict:
-    """Build a minimal schema-compliant vortex token."""
-    sign_char = "p" if charge > 0 else "m"
-    row = int(y - 0.5) if y >= 0.5 else 0
-    col = int(x - 0.5) if x >= 0.5 else 0
-    vortex_id = f"v_{sign_char}_r{row:03d}_c{col:03d}"
-    return {
-        "schema_version": "1.1.0",
-        "token_type": "vortex",
-        "provenance": _prov(model=model, L=L, T=T, seed=seed),
-        "vortex": {
-            "id": vortex_id,
-            "x": float(x),
-            "y": float(y),
-            "charge": int(charge),
-            "strength": float(strength),
-            "confidence": float(confidence),
-        },
-    }
-
+from topostream.io.schema_validate import validate_token
 
 # ---------------------------------------------------------------------------
 # Tests: minimum_image_distance (PBC)
@@ -148,7 +89,7 @@ class TestPerfectRepeatability:
         seeds_dict = {}
         for seed in [42, 43, 44, 45]:
             seeds_dict[seed] = [
-                _make_vortex_token(5.5, 5.5, +1, seed, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=seed, L=L),
             ]
 
         summary = compute_condition_aggregate(
@@ -176,8 +117,8 @@ class TestPerfectRepeatability:
         seeds_dict = {}
         for seed in [42, 43, 44, 45]:
             seeds_dict[seed] = [
-                _make_vortex_token(3.5, 3.5, +1, seed, L=L),
-                _make_vortex_token(10.5, 10.5, -1, seed, L=L),
+                make_vortex_token(3.5, 3.5, +1, seed=seed, L=L),
+                make_vortex_token(10.5, 10.5, -1, seed=seed, L=L),
             ]
 
         summary = compute_condition_aggregate(
@@ -207,9 +148,9 @@ class TestPartialDetection:
     def test_one_missed_of_four(self):
         L = 16
         seeds_dict = {
-            42: [_make_vortex_token(5.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(5.5, 5.5, +1, 43, L=L)],
-            44: [_make_vortex_token(5.5, 5.5, +1, 44, L=L)],
+            42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(5.5, 5.5, +1, seed=43, L=L)],
+            44: [make_vortex_token(5.5, 5.5, +1, seed=44, L=L)],
             45: [],  # seed 45 misses the vortex
         }
 
@@ -233,8 +174,8 @@ class TestPartialDetection:
         """Two of four seeds miss → confidence = 0.5."""
         L = 16
         seeds_dict = {
-            42: [_make_vortex_token(5.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(5.5, 5.5, +1, 43, L=L)],
+            42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(5.5, 5.5, +1, seed=43, L=L)],
             44: [],
             45: [],
         }
@@ -260,12 +201,12 @@ class TestChargeIsolation:
         L = 16
         seeds_dict = {
             42: [
-                _make_vortex_token(5.5, 5.5, +1, 42, L=L),
-                _make_vortex_token(5.5, 5.5, -1, 42, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=42, L=L),
+                make_vortex_token(5.5, 5.5, -1, seed=42, L=L),
             ],
             43: [
-                _make_vortex_token(5.5, 5.5, +1, 43, L=L),
-                _make_vortex_token(5.5, 5.5, -1, 43, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=43, L=L),
+                make_vortex_token(5.5, 5.5, -1, seed=43, L=L),
             ],
         }
 
@@ -291,11 +232,11 @@ class TestChargeIsolation:
         L = 16
         seeds_dict = {
             42: [
-                _make_vortex_token(5.5, 5.5, +1, 42, L=L),
-                _make_vortex_token(5.5, 5.5, -1, 42, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=42, L=L),
+                make_vortex_token(5.5, 5.5, -1, seed=42, L=L),
             ],
             43: [
-                _make_vortex_token(5.5, 5.5, +1, 43, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=43, L=L),
             ],
         }
 
@@ -325,8 +266,8 @@ class TestPBCWrapMatching:
         # Seed 42: vortex at x=0.5, seed 43: vortex at x=15.5
         # These are 1.0 apart under PBC, within default tolerance.
         seeds_dict = {
-            42: [_make_vortex_token(0.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(15.5, 5.5, +1, 43, L=L)],
+            42: [make_vortex_token(0.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(15.5, 5.5, +1, seed=43, L=L)],
         }
 
         consensus = compute_per_vortex_confidence(
@@ -342,8 +283,8 @@ class TestPBCWrapMatching:
     def test_vortex_match_across_y_boundary(self):
         L = 16
         seeds_dict = {
-            42: [_make_vortex_token(5.5, 0.5, -1, 42, L=L)],
-            43: [_make_vortex_token(5.5, 15.5, -1, 43, L=L)],
+            42: [make_vortex_token(5.5, 0.5, -1, seed=42, L=L)],
+            43: [make_vortex_token(5.5, 15.5, -1, seed=43, L=L)],
         }
 
         consensus = compute_per_vortex_confidence(
@@ -359,8 +300,8 @@ class TestPBCWrapMatching:
         """Vortices that are more than tolerance apart should not match."""
         L = 16
         seeds_dict = {
-            42: [_make_vortex_token(0.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(5.5, 5.5, +1, 43, L=L)],
+            42: [make_vortex_token(0.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(5.5, 5.5, +1, seed=43, L=L)],
         }
 
         consensus = compute_per_vortex_confidence(
@@ -388,7 +329,7 @@ class TestGlobalDetectionStability:
     def test_all_identical_counts(self):
         """σ = 0 → stability = 1.0."""
         seeds_dict = {
-            s: [_make_vortex_token(5.5, 5.5, +1, s)] for s in [42, 43, 44, 45]
+            s: [make_vortex_token(5.5, 5.5, +1, seed=s)] for s in [42, 43, 44, 45]
         }
         summary = compute_condition_aggregate(
             seeds_dict,
@@ -399,12 +340,12 @@ class TestGlobalDetectionStability:
         assert summary["global_detection_stability"] == 1.0
 
     def test_high_variance(self):
-        """Counts = [0, 0, 0, 4] → μ=1, σ=sqrt(3) ≈ 1.732 → stability = 0."""
+        """Counts [0, 0, 0, 4] -> μ=1, σ=sqrt(3) ≈ 1.732 -> stability = 0."""
         seeds_dict = {
             42: [],
             43: [],
             44: [],
-            45: [_make_vortex_token(i + 0.5, 0.5, +1, 45) for i in range(4)],
+            45: [make_vortex_token(i + 0.5, 0.5, +1, seed=45) for i in range(4)],
         }
         summary = compute_condition_aggregate(
             seeds_dict,
@@ -421,16 +362,16 @@ class TestGlobalDetectionStability:
         L = 16
         seeds_dict = {
             42: [
-                _make_vortex_token(1.5, 1.5, +1, 42, L=L),
-                _make_vortex_token(3.5, 3.5, -1, 42, L=L),
+                make_vortex_token(1.5, 1.5, +1, seed=42, L=L),
+                make_vortex_token(3.5, 3.5, -1, seed=42, L=L),
             ],
             43: [
-                _make_vortex_token(1.5, 1.5, +1, 43, L=L),
-                _make_vortex_token(3.5, 3.5, -1, 43, L=L),
+                make_vortex_token(1.5, 1.5, +1, seed=43, L=L),
+                make_vortex_token(3.5, 3.5, -1, seed=43, L=L),
             ],
             44: [
-                _make_vortex_token(1.5, 1.5, +1, 44, L=L),
-                _make_vortex_token(3.5, 3.5, -1, 44, L=L),
+                make_vortex_token(1.5, 1.5, +1, seed=44, L=L),
+                make_vortex_token(3.5, 3.5, -1, seed=44, L=L),
             ],
             45: [],  # seed 45 detects nothing
         }
@@ -486,8 +427,8 @@ class TestSchemaAfterAggregation:
             # Write per-seed token files.
             for seed in [42, 43, 44, 45]:
                 tokens = [
-                    _make_vortex_token(5.5, 5.5, +1, seed, model=model, L=L, T=T),
-                    _make_vortex_token(10.5, 10.5, -1, seed, model=model, L=L, T=T),
+                    make_vortex_token(5.5, 5.5, +1, seed=seed, model=model, L=L, T=T),
+                    make_vortex_token(10.5, 10.5, -1, seed=seed, model=model, L=L, T=T),
                 ]
                 fname = f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
                 with (tmpdir / fname).open("w") as f:
@@ -507,7 +448,7 @@ class TestSchemaAfterAggregation:
                 with (tmpdir / agg_fname).open() as f:
                     for line in f:
                         tok = json.loads(line.strip())
-                        jsonschema.validate(tok, _SCHEMA)
+                        validate_token(tok)
                         if tok["token_type"] == "vortex":
                             # Confidence should now be 1.0 (all seeds identical).
                             assert tok["vortex"]["confidence"] == 1.0
@@ -528,7 +469,7 @@ class TestSchemaAfterAggregation:
 
             for seed in [42, 43]:
                 tokens = [
-                    _make_vortex_token(5.5, 5.5, +1, seed, model=model, L=L, T=T),
+                    make_vortex_token(5.5, 5.5, +1, seed=seed, model=model, L=L, T=T),
                 ]
                 fname = f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
                 with (tmpdir / fname).open("w") as f:
@@ -567,7 +508,7 @@ class TestEdgeCases:
         'confirmed reliable'."""
         L = 16
         seeds_dict = {
-            42: [_make_vortex_token(5.5, 5.5, +1, 42, L=L)],
+            42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
         }
         summary = compute_condition_aggregate(
             seeds_dict,
@@ -584,9 +525,9 @@ class TestEdgeCases:
         """Vortices at slightly different positions (< tolerance) should merge."""
         L = 16
         seeds_dict = {
-            42: [_make_vortex_token(5.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(5.8, 5.3, +1, 43, L=L)],
-            44: [_make_vortex_token(5.3, 5.7, +1, 44, L=L)],
+            42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(5.8, 5.3, +1, seed=43, L=L)],
+            44: [make_vortex_token(5.3, 5.7, +1, seed=44, L=L)],
         }
 
         consensus = compute_per_vortex_confidence(
@@ -614,8 +555,8 @@ class TestEdgeCases:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
 
-            prov = _prov(model=model, L=L, T=T, seed=42)
-            vortex_tok = _make_vortex_token(5.5, 5.5, +1, 42, model=model, L=L, T=T)
+            prov = make_provenance(model=model, L=L, T=T, seed=42)
+            vortex_tok = make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=L, T=T)
             pair_tok = {
                 "schema_version": "1.1.0",
                 "token_type": "pair",
@@ -641,7 +582,7 @@ class TestEdgeCases:
             with (tmpdir / agg_fname).open() as f:
                 lines = [json.loads(line.strip()) for line in f if line.strip()]
 
-            pair_lines = [tok for tok in lines if tok["token_type"] == "pair"]
+            pair_lines = [line for line in lines if line["token_type"] == "pair"]
             assert len(pair_lines) == 1
             assert pair_lines[0]["pair"]["pair_id"] == pair_tok["pair"]["pair_id"]
 
@@ -662,9 +603,9 @@ class TestOrderInvariance:
         Both must produce identical confidence and cluster count."""
         L = 16
         base = {
-            42: [_make_vortex_token(5.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(5.5, 5.5, +1, 43, L=L)],
-            44: [_make_vortex_token(5.8, 5.3, +1, 44, L=L)],
+            42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(5.5, 5.5, +1, seed=43, L=L)],
+            44: [make_vortex_token(5.8, 5.3, +1, seed=44, L=L)],
             45: [],
         }
 
@@ -711,9 +652,9 @@ class TestOrderInvariance:
         """Slightly offset positions, permuted seed order."""
         L = 16
         base = {
-            42: [_make_vortex_token(5.5, 5.5, +1, 42, L=L)],
-            43: [_make_vortex_token(5.7, 5.3, +1, 43, L=L)],
-            44: [_make_vortex_token(5.3, 5.8, +1, 44, L=L)],
+            42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
+            43: [make_vortex_token(5.7, 5.3, +1, seed=43, L=L)],
+            44: [make_vortex_token(5.3, 5.8, +1, seed=44, L=L)],
         }
 
         import itertools
@@ -754,8 +695,8 @@ class TestIdempotence:
             # Write per-seed token files.
             for seed in [42, 43, 44, 45]:
                 tokens = [
-                    _make_vortex_token(5.5, 5.5, +1, seed, model=model, L=L, T=T),
-                    _make_vortex_token(10.5, 10.5, -1, seed, model=model, L=L, T=T),
+                    make_vortex_token(5.5, 5.5, +1, seed=seed, model=model, L=L, T=T),
+                    make_vortex_token(10.5, 10.5, -1, seed=seed, model=model, L=L, T=T),
                 ]
                 if seed == 45:
                     tokens = [tokens[0]]  # seed 45 misses the antivortex
@@ -942,15 +883,17 @@ class TestCKDTreeParityAndEdgeCases:
         model = "XY"
         seeds_dict = {
             42: [
-                _make_vortex_token(0.0, 0.0, +1, 42, model=model, L=L, T=T),
-                _make_vortex_token(15.6, 0.2, -1, 42, model=model, L=L, T=T),
+                make_vortex_token(0.0, 0.0, +1, seed=42, model=model, L=L, T=T),
+                make_vortex_token(15.6, 0.2, -1, seed=42, model=model, L=L, T=T),
             ],
             43: [
-                _make_vortex_token(-1e-17, L - 1e-15, +1, 43, model=model, L=L, T=T),
-                _make_vortex_token(0.2, 15.8, -1, 43, model=model, L=L, T=T),
+                make_vortex_token(
+                    -1e-17, L - 1e-15, +1, seed=43, model=model, L=L, T=T
+                ),
+                make_vortex_token(0.2, 15.8, -1, seed=43, model=model, L=L, T=T),
             ],
             44: [
-                _make_vortex_token(0.4, 15.7, +1, 44, model=model, L=L, T=T),
+                make_vortex_token(0.4, 15.7, +1, seed=44, model=model, L=L, T=T),
             ],
         }
 
@@ -1044,11 +987,11 @@ class TestCKDTreeParityAndEdgeCases:
         summary = {"consensus_vortices": consensus}
         seeds_dict = {
             42: [
-                _make_vortex_token(4.0, 4.0, +1, 42, model=model, L=L, T=T),
-                _make_vortex_token(0.0, 8.0, +1, 42, model=model, L=L, T=T),
-                _make_vortex_token(2.0, 2.0, -1, 42, model=model, L=L, T=T),
+                make_vortex_token(4.0, 4.0, +1, seed=42, model=model, L=L, T=T),
+                make_vortex_token(0.0, 8.0, +1, seed=42, model=model, L=L, T=T),
+                make_vortex_token(2.0, 2.0, -1, seed=42, model=model, L=L, T=T),
                 # Charge +2 has no consensus clusters -> must fall back to 0.0.
-                _make_vortex_token(6.0, 6.0, +2, 42, model=model, L=L, T=T),
+                make_vortex_token(6.0, 6.0, +2, seed=42, model=model, L=L, T=T),
             ],
         }
 
@@ -1076,16 +1019,16 @@ class TestCKDTreeParityAndEdgeCases:
             assert actual == [0.25, 0.50, 0.60, 0.0]
 
     def test_zero_match_tolerance_and_empty_charge_group(self):
-        """match_tolerance == 0.0 matches identical positions; empty groups work."""
+        """Zero match_tolerance matches identical positions; empty groups work."""
         L = 16
         seeds_dict = {
             42: [
-                _make_vortex_token(5.5, 5.5, +1, 42, L=L),
-                _make_vortex_token(7.5, 7.5, +1, 42, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=42, L=L),
+                make_vortex_token(7.5, 7.5, +1, seed=42, L=L),
             ],
             43: [
-                _make_vortex_token(5.5, 5.5, +1, 43, L=L),
-                _make_vortex_token(7.5 + 1e-6, 7.5, +1, 43, L=L),
+                make_vortex_token(5.5, 5.5, +1, seed=43, L=L),
+                make_vortex_token(7.5 + 1e-6, 7.5, +1, seed=43, L=L),
             ],
         }
         ref = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=0.0)
@@ -1109,8 +1052,8 @@ class TestCKDTreeParityAndEdgeCases:
             ys = rng.integers(0, L, size=120) + 0.5
             charges = rng.choice([-1, 1], size=120)
             seeds_dict[seed] = [
-                _make_vortex_token(
-                    float(x), float(y), int(c), seed, model=model, L=L, T=T
+                make_vortex_token(
+                    float(x), float(y), int(c), seed=seed, model=model, L=L, T=T
                 )
                 for x, y, c in zip(xs, ys, charges, strict=True)
             ]
@@ -1172,8 +1115,8 @@ class TestScalingRegression:
             ys = rng.uniform(0.0, float(L), size=per_seed)
             charges = rng.choice([-1, 1], size=per_seed)
             seeds_dict[seed] = [
-                _make_vortex_token(
-                    float(x), float(y), int(c), seed, model=model, L=L, T=T
+                make_vortex_token(
+                    float(x), float(y), int(c), seed=seed, model=model, L=L, T=T
                 )
                 for x, y, c in zip(xs, ys, charges, strict=True)
             ]
@@ -1208,12 +1151,12 @@ class TestPathTraversalProtection:
     """Reject untrusted provenance.model values and enforce directory containment."""
 
     def test_rejects_traversal_model_with_prefix_subdir(self, tmp_path: Path):
-        """Reproduces CWE-22 payload with aggregate_/ subdir."""
+        """Reproduces CWE-22 payload: '/../../escaped_canary' with aggregate_/."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         (results_dir / "aggregate_").mkdir()
 
-        crafted_tok = _make_vortex_token(
+        crafted_tok = make_vortex_token(
             1.0,
             1.0,
             +1,
@@ -1248,11 +1191,11 @@ class TestPathTraversalProtection:
     def test_aggregate_results_dir_rejects_invalid_models(
         self, tmp_path: Path, bad_model
     ):
-        """Invalid, non-string, empty, or traversal model values raise ValueError."""
+        """All invalid, empty, or traversal model values raise ValueError."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
 
-        tok = _make_vortex_token(1.0, 1.0, +1, seed=42, model="XY", L=16, T=1.0)
+        tok = make_vortex_token(1.0, 1.0, +1, seed=42, model="XY", L=16, T=1.0)
         tok["provenance"]["model"] = bad_model
         (results_dir / "tokens_bad.jsonl").write_text(json.dumps(tok) + "\n")
 
@@ -1279,7 +1222,7 @@ class TestPathTraversalProtection:
         (results_dir / "tokens_aggregated_").mkdir()
 
         summary = {"consensus_vortices": []}
-        seeds_dict = {1: [_make_vortex_token(1.0, 1.0, +1, seed=1, L=16, T=1.0)]}
+        seeds_dict = {1: [make_vortex_token(1.0, 1.0, +1, seed=1, L=16, T=1.0)]}
 
         with pytest.raises(ValueError):
             _update_token_files(results_dir, (bad_model, 16, 1.0), summary, seeds_dict)
@@ -1287,12 +1230,12 @@ class TestPathTraversalProtection:
         assert not list(tmp_path.glob("escaped_canary*"))
 
     def test_rejects_symlink_escape_for_aggregate_output(self, tmp_path: Path):
-        """Symlink inside results_dir pointing outside is rejected before writing."""
+        """Symlink in results_dir pointing outside must be rejected before write."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         outside_target = tmp_path / "outside.json"
 
-        tok = _make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
+        tok = make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
         (results_dir / "tokens_XY_16x16_T1.0000_seed0042.jsonl").write_text(
             json.dumps(tok) + "\n"
         )
@@ -1310,7 +1253,7 @@ class TestPathTraversalProtection:
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         outside_src = tmp_path / "outside_src.jsonl"
-        tok = _make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
+        tok = make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
         outside_src.write_text(json.dumps(tok) + "\n")
 
         summary = compute_condition_aggregate({42: [tok]}, model="XY", L=16, T=1.0)
@@ -1337,7 +1280,7 @@ class TestPathTraversalProtection:
         """All schema-allowed model names produce expected aggregate and token files."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
-        tok = _make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=16, T=1.0)
+        tok = make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=16, T=1.0)
         (results_dir / f"tokens_{model}_16x16_T1.0000_seed0042.jsonl").write_text(
             json.dumps(tok) + "\n"
         )
@@ -1360,7 +1303,7 @@ class TestPathTraversalProtection:
         results_dir.mkdir()
         (results_dir / "aggregate_").mkdir()
 
-        crafted_tok = _make_vortex_token(
+        crafted_tok = make_vortex_token(
             1.0,
             1.0,
             +1,

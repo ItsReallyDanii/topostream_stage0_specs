@@ -19,43 +19,14 @@ Run with:
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-import jsonschema
 import numpy as np
 import pytest
 
+from tests.helpers import make_provenance
 from topostream.extract.pairing import pair_vortices
 from topostream.extract.vortices import extract_vortices
+from topostream.io.schema_validate import validate_token
 from topostream.simulate.xy_numba import run_xy
-
-# ---------------------------------------------------------------------------
-# Schema
-# ---------------------------------------------------------------------------
-
-SCHEMA_PATH = (
-    Path(__file__).parent.parent / "schemas" / "topology_event_stream.schema.json"
-)
-
-with SCHEMA_PATH.open() as _f:
-    _SCHEMA = json.load(_f)
-
-
-def _validate(token: dict) -> None:
-    jsonschema.validate(token, _SCHEMA)
-
-
-def _prov(L: int, T: float, seed: int = 42, sweep_index: int = 0) -> dict:
-    return {
-        "model": "XY",
-        "L": L,
-        "T": T,
-        "seed": seed,
-        "sweep_index": sweep_index,
-        "schema_version": "1.1.0",
-    }
-
 
 # ---------------------------------------------------------------------------
 # §5 Schema consistency — full pipeline
@@ -73,7 +44,7 @@ class TestSchemaConsistencyFullPipeline:
         """Run MC → extract → pair once for the class."""
         result = run_xy(L=self.L, T=self.T, N_equil=100, N_meas=200, N_thin=50, seed=42)
         cfg = result["configs"][-1]
-        prov = _prov(L=self.L, T=self.T)
+        prov = make_provenance(L=self.L, T=self.T)
 
         vortex_tokens = extract_vortices(cfg, prov)
 
@@ -91,12 +62,12 @@ class TestSchemaConsistencyFullPipeline:
     def test_all_vortex_tokens_valid(self, pipeline_output):
         """Every vortex token validates against schema."""
         for tok in pipeline_output["vortex_tokens"]:
-            _validate(tok)
+            validate_token(tok)
 
     def test_all_pair_tokens_valid(self, pipeline_output):
         """Every pair token validates against schema."""
         for tok in pipeline_output["pair_tokens"]:
-            _validate(tok)
+            validate_token(tok)
 
     def test_vortex_provenance_fields(self, pipeline_output):
         """Provenance in vortex tokens has required fields."""
@@ -145,21 +116,21 @@ class TestSchemaHotConfig:
         L = 16
         rng = np.random.default_rng(42)
         theta = rng.uniform(-np.pi, np.pi, size=(L, L))
-        prov = _prov(L=L, T=5.0)
+        prov = make_provenance(L=L, T=5.0)
         tokens = extract_vortices(theta, prov)
         assert len(tokens) > 0, "Expected tokens for hot config"
         for tok in tokens:
-            _validate(tok)
+            validate_token(tok)
 
     def test_hot_pair_tokens_valid(self):
         L = 16
         rng = np.random.default_rng(43)
         theta = rng.uniform(-np.pi, np.pi, size=(L, L))
-        prov = _prov(L=L, T=5.0)
+        prov = make_provenance(L=L, T=5.0)
         tokens = extract_vortices(theta, prov)
         vortices = [t for t in tokens if t["vortex"]["charge"] == +1]
         antivortices = [t for t in tokens if t["vortex"]["charge"] == -1]
         if vortices and antivortices:
             result = pair_vortices(vortices, antivortices, L, provenance=prov)
             for ptok in result["pairs"]:
-                _validate(ptok)
+                validate_token(ptok)

@@ -24,7 +24,21 @@ Angle histogram (SPEC_FORMULAE §3):
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
+
+# Canonical 6 clock angles: k * pi/3 for k = 0..5, wrapped into (−π, π] via
+# normative arctan2(sin, cos) (SPEC_FORMULAE §1 & SPEC_ALGORITHMS §4).
+# Defined here (without importing numba) so both metrics and simulators share
+# a single authoritative constant.
+CLOCK6_ALLOWED_ANGLES: np.ndarray = np.array(
+    [
+        math.atan2(math.sin(k * math.pi / 3.0), math.cos(k * math.pi / 3.0))
+        for k in range(6)
+    ],
+    dtype=np.float64,
+)
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -123,15 +137,6 @@ def compute_clock6_order(theta: np.ndarray) -> float:
     if theta.ndim != 2 or theta.shape[0] != theta.shape[1]:
         raise ValueError(f"theta must be (L, L); got {theta.shape}")
 
-    # 6 canonical clock states, wrapped into (−π, π]
-    _allowed = np.array(
-        [
-            np.arctan2(np.sin(k * np.pi / 3.0), np.cos(k * np.pi / 3.0))
-            for k in range(6)
-        ],
-        dtype=np.float64,
-    )
-
     flat = theta.ravel()
     n = len(flat)
     if n == 0:
@@ -141,8 +146,8 @@ def compute_clock6_order(theta: np.ndarray) -> float:
     # Shape: (n_sites, 6)
     diffs = np.abs(
         np.arctan2(
-            np.sin(flat[:, np.newaxis] - _allowed[np.newaxis, :]),
-            np.cos(flat[:, np.newaxis] - _allowed[np.newaxis, :]),
+            np.sin(flat[:, np.newaxis] - CLOCK6_ALLOWED_ANGLES[np.newaxis, :]),
+            np.cos(flat[:, np.newaxis] - CLOCK6_ALLOWED_ANGLES[np.newaxis, :]),
         )
     )
     nearest = np.argmin(diffs, axis=1)  # index of nearest clock state per site

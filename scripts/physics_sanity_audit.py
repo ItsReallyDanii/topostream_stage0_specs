@@ -30,6 +30,7 @@ from topostream.simulate.xy_numba import run_xy
 from topostream.simulate.clock6_numba import run_clock6
 from topostream.metrics.clock import compute_psi6, compute_clock6_order
 from topostream.extract.vortices import extract_vortices
+from topostream.io.json_utils import json_default
 
 logging.basicConfig(
     level=logging.ERROR,  # suppress routine INFO/WARNING from simulators
@@ -74,8 +75,10 @@ def _estimate_acceptance_rate(
     else:
         return float("nan")
 
+    from topostream.simulate._mc_common import _make_rng_state
+
     # Build an RNG state matching what the sim uses internally
-    rng_state = np.array([np.uint64(seed if seed != 0 else 1)], dtype=np.uint64)
+    rng_state = _make_rng_state(seed)
 
     n_sites = L * L
     total_changed = 0
@@ -190,19 +193,6 @@ def _print_table(model: str, rows: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# JSON serialiser helper
-# ---------------------------------------------------------------------------
-def _json_default(obj: Any) -> Any:
-    if isinstance(obj, (np.integer,)):
-        return int(obj)
-    if isinstance(obj, (np.floating,)):
-        return float(obj)
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    raise TypeError(f"Cannot serialise {type(obj)}")
-
-
-# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def main() -> None:
@@ -216,7 +206,7 @@ def main() -> None:
         # Save JSON
         out_file = out_dir / f"physics_sanity_{model}.json"
         with out_file.open("w") as f:
-            json.dump(rows, f, indent=2, default=_json_default)
+            json.dump(rows, f, indent=2, default=json_default)
         print(f"\nSaved: {out_file}")
 
     # --- Quick inline assertions (print PASS / WARN, never crash) ---

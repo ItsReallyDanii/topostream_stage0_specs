@@ -73,9 +73,7 @@ PARAMS = {
 
 def run_benchmark() -> dict:
     """Execute pipeline and return dict of computed hashes + counts."""
-    from topostream.extract.pairing import pair_vortices
-    from topostream.extract.vortices import extract_vortices
-    from topostream.io.schema_validate import validate_token
+    from topostream.extract.pairing import extract_and_pair_tokens
     from topostream.simulate.xy_numba import run_xy
 
     p = PARAMS
@@ -95,16 +93,9 @@ def run_benchmark() -> dict:
     )
     cfg = result["configs"][-1]
 
-    vortex_tokens = extract_vortices(cfg, prov)
-    vortices = [t for t in vortex_tokens if t["vortex"]["charge"] == +1]
-    antivortices = [t for t in vortex_tokens if t["vortex"]["charge"] == -1]
-    pair_result = pair_vortices(vortices, antivortices, p["L"],
-                                r_max=p["r_max"], provenance=prov)
-    all_tokens = vortex_tokens + pair_result["pairs"]
-
-    # Schema-validate every token.
-    for tok in all_tokens:
-        validate_token(tok)
+    vortex_tokens, pair_result, all_tokens = extract_and_pair_tokens(
+        cfg, prov, L=p["L"], r_max=p["r_max"],
+    )
 
     # Write artifacts.
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

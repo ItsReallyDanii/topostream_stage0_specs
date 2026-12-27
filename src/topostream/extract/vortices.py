@@ -59,56 +59,56 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
 
     L = theta.shape[0]
     tokens: list[dict] = []
-    nan_skips = 0
-    bad_winding = 0
 
-    for i in range(L):
-        for j in range(L):
-            # Corners (counter-clockwise order per SPEC_FORMULAE §2)
-            A = theta[i,           j          ]
-            B = theta[i,          (j + 1) % L ]
-            C = theta[(i + 1) % L, (j + 1) % L]
-            D = theta[(i + 1) % L, j          ]
+    # Corners (counter-clockwise order per SPEC_FORMULAE §2) with periodic BCs
+    A = theta
+    B = np.roll(theta, -1, axis=1)
+    C = np.roll(B, -1, axis=0)
+    D = np.roll(theta, -1, axis=0)
 
-            # Map-mode: skip plaquettes containing NaN corners
-            if np.isnan(A) or np.isnan(B) or np.isnan(C) or np.isnan(D):
-                nan_skips += 1
-                continue
+    # Map-mode: skip plaquettes containing NaN corners
+    nan_mask = np.isnan(A) | np.isnan(B) | np.isnan(C) | np.isnan(D)
+    nan_skips = int(np.count_nonzero(nan_mask))
+    valid_mask = ~nan_mask
 
-            # Normative wrap for ALL angle differences — SPEC_FORMULAE §1
-            dAB = _wrap(B - A)
-            dBC = _wrap(C - B)
-            dCD = _wrap(D - C)
-            dDA = _wrap(A - D)
+    # Normative wrap for ALL angle differences — SPEC_FORMULAE §1
+    dAB = _wrap(B - A)
+    dBC = _wrap(C - B)
+    dCD = _wrap(D - C)
+    dDA = _wrap(A - D)
 
-            W_raw = (dAB + dBC + dCD + dDA) / _TWO_PI
-            charge = int(round(W_raw))
+    W_raw = (dAB + dBC + dCD + dDA) / _TWO_PI
 
-            if abs(W_raw - charge) > _CHARGE_TOL:
-                logger.warning(
-                    "Non-integer winding %.4f at plaquette (%d, %d); skipping.",
-                    W_raw, i, j,
-                )
-                bad_winding += 1
-                continue
+    charge = np.zeros((L, L), dtype=np.int64)
+    charge[valid_mask] = np.rint(W_raw[valid_mask]).astype(np.int64)
 
-            if charge == 0:
-                continue
+    bad_mask = valid_mask & (np.abs(W_raw - charge) > _CHARGE_TOL)
+    bad_rows, bad_cols = np.nonzero(bad_mask)
+    bad_winding = len(bad_rows)
+    for i, j in zip(bad_rows.tolist(), bad_cols.tolist()):
+        logger.warning(
+            "Non-integer winding %.4f at plaquette (%d, %d); skipping.",
+            float(W_raw[i, j]), i, j,
+        )
 
-            # Plaquette centre (SPEC_ALGORITHMS §1)
-            x_pos = j + 0.5
-            y_pos = i + 0.5
-
-            token = _make_vortex_token(
-                x=x_pos,
-                y=y_pos,
-                charge=charge,
-                strength=abs(W_raw),
-                provenance=provenance,
-                row=i,
-                col=j,
-            )
-            tokens.append(token)
+    vortex_mask = valid_mask & ~bad_mask & (charge != 0)
+    v_rows, v_cols = np.nonzero(vortex_mask)
+    v_charges = charge[v_rows, v_cols].tolist()
+    v_strengths = np.abs(W_raw[v_rows, v_cols]).tolist()
+    for i, j, q, strength in zip(
+        v_rows.tolist(), v_cols.tolist(), v_charges, v_strengths
+    ):
+        # Plaquette centre (SPEC_ALGORITHMS §1)
+        token = _make_vortex_token(
+            x=j + 0.5,
+            y=i + 0.5,
+            charge=q,
+            strength=strength,
+            provenance=provenance,
+            row=i,
+            col=j,
+        )
+        tokens.append(token)
 
     if nan_skips > 0:
         logger.info("Skipped %d NaN-corner plaquettes.", nan_skips)

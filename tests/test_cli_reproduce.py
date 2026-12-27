@@ -19,9 +19,6 @@ Run with:
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -206,6 +203,120 @@ class TestSchemaValidateHelper:
         bad = {"bad": "token"}
         errors = validate_tokens([good, bad])
         assert len(errors) == 1
+
+    def test_validator_reused_without_rechecking_schema(self, monkeypatch):
+        """Repeated validate_token/validate_tokens calls reuse one validator without re-running check_schema."""
+        import jsonschema
+        from topostream.io import schema_validate
+
+        with schema_validate._SCHEMA_PATH.open() as f:
+            schema = json.load(f)
+        validator_cls = jsonschema.validators.validator_for(schema)
+        orig_check_schema = validator_cls.check_schema
+        check_calls = 0
+
+        def counting_check_schema(s, *args, **kwargs):
+            nonlocal check_calls
+            check_calls += 1
+            return orig_check_schema(s, *args, **kwargs)
+
+        schema_validate._get_validator.cache_clear()
+        monkeypatch.setattr(validator_cls, "check_schema", classmethod(lambda cls, s, *a, **kw: counting_check_schema(s, *a, **kw)))
+
+        tok = {
+            "schema_version": "1.1.0",
+            "token_type": "vortex",
+            "provenance": {
+                "model": "XY", "L": 16, "T": 0.5,
+                "seed": 42, "sweep_index": 0, "schema_version": "1.1.0",
+            },
+            "vortex": {
+                "id": "v_0", "x": 5.0, "y": 5.0,
+                "charge": 1, "strength": 1.0, "confidence": 0.9,
+            },
+        }
+        try:
+            validate_token(tok)
+            v1 = schema_validate._get_validator(schema_validate._SCHEMA_PATH.resolve())
+            validate_token(tok)
+            assert validate_tokens([tok, tok]) == []
+            v2 = schema_validate._get_validator(schema_validate._SCHEMA_PATH.resolve())
+
+            assert v1 is v2
+            assert check_calls == 1
+        finally:
+            schema_validate._get_validator.cache_clear()
+
+    def test_invalid_tokens_match_jsonschema_validation_errors(self):
+        """Invalid tokens raise jsonschema.ValidationError with identical messages for missing fields, invalid charges, and allOf conditionals."""
+        import jsonschema
+        from topostream.io import schema_validate
+
+        with schema_validate._SCHEMA_PATH.open() as f:
+            schema = json.load(f)
+
+        base_prov = {
+            "model": "XY", "L": 16, "T": 0.5,
+            "seed": 42, "sweep_index": 0, "schema_version": "1.1.0",
+        }
+        valid_vortex = {
+            "id": "v_0", "x": 5.0, "y": 5.0,
+            "charge": 1, "strength": 1.0, "confidence": 0.9,
+        }
+        invalid_cases = [
+            # Missing required top-level field (schema_version)
+            {"token_type": "vortex", "provenance": base_prov, "vortex": valid_vortex},
+            # Invalid vortex charge (must be -1 or +1)
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "charge": 0},
+            },
+            # allOf conditional: token_type='vortex' missing 'vortex' payload
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+            },
+        ]
+
+        expected_errors = []
+        for idx, tok in enumerate(invalid_cases):
+            with pytest.raises(jsonschema.ValidationError) as expected_exc:
+                jsonschema.validate(tok, schema)
+            with pytest.raises(jsonschema.ValidationError) as actual_exc:
+                validate_token(tok)
+            assert actual_exc.value.message == expected_exc.value.message
+            expected_errors.append(f"Token {idx}: {expected_exc.value.message}")
+
+        assert validate_tokens(invalid_cases) == expected_errors
+
+    def test_monkeypatched_schema_path_caches_separate_validator(self, tmp_path, monkeypatch):
+        """Monkeypatching _SCHEMA_PATH to a temporary schema creates a separate cached validator."""
+        import jsonschema
+        from topostream.io import schema_validate
+
+        default_validator = schema_validate._get_validator(schema_validate._SCHEMA_PATH.resolve())
+
+        custom_schema = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["custom_key"],
+            "properties": {"custom_key": {"type": "string"}},
+        }
+        custom_path = tmp_path / "custom.schema.json"
+        custom_path.write_text(json.dumps(custom_schema))
+
+        monkeypatch.setattr(schema_validate, "_SCHEMA_PATH", custom_path)
+
+        validate_token({"custom_key": "hello"})
+        with pytest.raises(jsonschema.ValidationError):
+            validate_token({"wrong_key": 123})
+
+        custom_validator = schema_validate._get_validator(custom_path.resolve())
+        assert custom_validator is not default_validator
+        assert schema_validate._get_validator(custom_path.resolve()) is custom_validator
 
 
 # ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@ Run the exact same setup and verification commands locally before opening or upd
 pip install -e ".[dev]"
 make test
 python -m pytest tests/test_benchmark_stage1.py -v
+./scripts/sync_main_ruleset.sh --check-local
 ```
 
 ### What each command verifies
@@ -23,10 +24,23 @@ python -m pytest tests/test_benchmark_stage1.py -v
 - `pip install -e ".[dev]"`: Installs `topostream` in editable mode along with core dependencies (`numpy`, `scipy`, `numba`, `jsonschema`, `pyyaml`) and development/test dependencies (`pytest`, `pytest-cov`, `pyyaml`) defined in `pyproject.toml`.
 - `make test`: Runs `python -m pytest tests/ -v` across the full pytest suite.
 - `python -m pytest tests/test_benchmark_stage1.py -v`: Runs the Stage 1 benchmark regression suite, verifying committed `frozen/` SHA-256 hashes against `manifest.json`, schema/structural invariants, and live rerun token counts and scalar observables (`helicity`, `helicity_err` within `1e-6`).
+- `./scripts/sync_main_ruleset.sh --check-local`: Verifies that `.github/rulesets/main.json` stays aligned with the CI job name in `.github/workflows/ci.yml`.
 - `make benchmark-check` (optional same-machine check): Runs `python benchmarks/stage1_xy_single_sweep/run_benchmark.py --check`, comparing live rerun SHA-256 hashes against `manifest.json`. Per `benchmarks/stage1_xy_single_sweep/README.md`, byte-identical float64 hashes are only claimed on the same machine and package versions and are not enforced cross-platform in CI.
+
+## Merge gate and branch ruleset
+
+- Merges to `main` are gated by the strict GitHub branch ruleset defined in `.github/rulesets/main.json`: pull requests are required, force pushes and branch deletion are blocked, and the required CI status check `Test and Benchmark Check` must report `success` before merging.
+- Strict up-to-date branch enforcement (`strict_required_status_checks_policy: true`) is enabled: if `main` advances while a pull request is open, update the PR branch against `main` and wait for `Test and Benchmark Check` to pass on the updated head before merging (or enable GitHub auto-merge so GitHub lands the PR automatically once checks pass).
+- Repository admins can apply the declarative ruleset, enable GitHub auto-merge, and audit live `rules/branches/main` drift using an authenticated `gh` CLI session:
+
+```bash
+./scripts/sync_main_ruleset.sh --apply
+./scripts/sync_main_ruleset.sh --check
+```
 
 ## Guardrails
 
+- Keep `.github/rulesets/main.json` aligned with `.github/workflows/ci.yml` whenever CI job names change; a name mismatch blocks all merges to `main`.
 - Run `make test` and `python -m pytest tests/test_benchmark_stage1.py -v` in strict mode; do not suppress non-zero exit codes or weaken test assertions to make checks pass.
 - Do not modify frozen benchmark artifacts under `benchmarks/stage1_xy_single_sweep/frozen/` or `benchmarks/stage1_xy_single_sweep/manifest.json` unless you are making an intentional, reviewed physics or benchmark change.
 - Never run `make benchmark-regenerate` in CI. Only run it locally when intentionally updating frozen benchmark references, and commit `frozen/` and `manifest.json` together.

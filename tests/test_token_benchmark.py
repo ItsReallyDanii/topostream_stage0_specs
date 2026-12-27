@@ -21,16 +21,10 @@ They directly construct token dicts and JSONL files to test the consumer.
 from __future__ import annotations
 
 import json
-import math
-import tempfile
-from pathlib import Path
-
-import pytest
 
 from topostream.analysis.token_benchmark import (
     ComparisonResult,
     MatchResult,
-    PairRecord,
     VortexRecord,
     _minimum_image_distance,
     compare_token_streams,

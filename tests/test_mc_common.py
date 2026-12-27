@@ -35,13 +35,17 @@ from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
 from topostream.simulate._mc_common import (
     _EMPTY_ALLOWED,
     _STEP_SIZE,
+    _angle_to_state,
+    _angles_to_states,
     _check_thermalization,
     _make_rng_state,
+    _metropolis_sweep_clock6_int,
     _metropolis_sweep_core,
     _project_clock6,
     _run_mc,
     _run_xy_sweeps,
     _total_energy,
+    _total_energy_int,
     _wrap,
     _xorshift_int,
     _xorshift_next,
@@ -213,6 +217,10 @@ class TestSweepCoreAndEquivalence:
         assert isinstance(_metropolis_sweep_core, numba.core.registry.CPUDispatcher)
         assert isinstance(_total_energy, numba.core.registry.CPUDispatcher)
         assert isinstance(_run_xy_sweeps, numba.core.registry.CPUDispatcher)
+        assert isinstance(_angle_to_state, numba.core.registry.CPUDispatcher)
+        assert isinstance(_angles_to_states, numba.core.registry.CPUDispatcher)
+        assert isinstance(_total_energy_int, numba.core.registry.CPUDispatcher)
+        assert isinstance(_metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher)
 
     def test_xy_wrapper_matches_core_bit_for_bit(self):
         L, T, J, seed = 8, 0.9, 1.0, 42
@@ -306,7 +314,9 @@ class TestSweepCoreAndEquivalence:
         assert len(res["configs"]) == len(expected_configs)
         for c_got, c_exp in zip(res["configs"], expected_configs):
             np.testing.assert_array_equal(c_got, c_exp)
-        np.testing.assert_array_equal(res["energy_per_spin"], expected_energy)
+        np.testing.assert_allclose(
+            res["energy_per_spin"], expected_energy, atol=1e-12, rtol=0.0
+        )
         assert res["provenance"]["model"] == "clock6"
         assert res["provenance"]["schema_version"] == "1.1.0"
 

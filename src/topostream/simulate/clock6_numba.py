@@ -34,14 +34,18 @@ import numpy as np
 
 from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
 from topostream.simulate._mc_common import (
+    _COS_TABLE,
+    _ENERGY_RESYNC_INTERVAL,
+    _HALF_STEP,
+    _INV_STEP_ANGLE,
+    _Q,
     _STEP_SIZE,
+    _angle_to_state,
     _make_rng_state,
-    _metropolis_sweep_core,
+    _metropolis_sweep_clock6_int,
     _run_mc,
+    _total_energy_int,
 )
-
-# Number of discrete clock states
-_Q = 6
 
 # Alias canonical allowed angles from metrics/clock.py (shared single definition)
 _ALLOWED_ANGLES: np.ndarray = CLOCK6_ALLOWED_ANGLES
@@ -81,9 +85,22 @@ def _metropolis_sweep_clock6(
     -------
     energy_per_spin : float — total energy / L² after the sweep.
     """
-    return _metropolis_sweep_core(
-        theta, L, T, J, rng_state, step_size, True, allowed
+    n_sites = L * L
+    state = np.empty((L, L), dtype=np.int8)
+    for i in range(L):
+        for j in range(L):
+            state[i, j] = _angle_to_state(theta[i, j], allowed)
+
+    order = np.empty(n_sites, dtype=np.int64)
+    _metropolis_sweep_clock6_int(
+        state, L, T, J, rng_state, step_size, order, False, 0.0
     )
+
+    for i in range(L):
+        for j in range(L):
+            theta[i, j] = allowed[state[i, j]]
+
+    return _total_energy_int(state, L, J) / n_sites
 
 
 # ===================================================================

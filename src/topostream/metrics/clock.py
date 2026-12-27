@@ -24,13 +24,10 @@ Angle histogram (SPEC_FORMULAE §3):
 
 from __future__ import annotations
 
-import logging
 import math
 from typing import Optional
 
 import numpy as np
-
-logger = logging.getLogger(__name__)
 
 # Canonical 6 clock angles: k * pi/3 for k = 0..5, wrapped into (−π, π] via
 # normative arctan2(sin, cos) (SPEC_FORMULAE §1 & SPEC_ALGORITHMS §4).
@@ -43,7 +40,6 @@ CLOCK6_ALLOWED_ANGLES: np.ndarray = np.array(
     ],
     dtype=np.float64,
 )
-
 
 # ---------------------------------------------------------------------------
 # Public API

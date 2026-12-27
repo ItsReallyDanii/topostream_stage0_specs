@@ -552,18 +552,18 @@ class TestVectorizedParity:
     def test_periodic_boundary_parity(self):
         """Pairs wrapping across x, y, and both periodic boundaries match scalar ref."""
         L = 16
-        prov = _prov(L=L)
+        prov = make_provenance(L=L)
         vortices = [
-            _make_vortex_token("v_xwrap", 0.5, 4.5, +1),
-            _make_vortex_token("v_ywrap", 7.5, 0.5, +1),
-            _make_vortex_token("v_diag", 0.5, 0.5, +1),
-            _make_vortex_token("v_far", 8.5, 8.5, +1),
+            make_vortex_token(0.5, 4.5, charge=+1, vortex_id="v_xwrap", L=L),
+            make_vortex_token(7.5, 0.5, charge=+1, vortex_id="v_ywrap", L=L),
+            make_vortex_token(0.5, 0.5, charge=+1, vortex_id="v_diag", L=L),
+            make_vortex_token(8.5, 8.5, charge=+1, vortex_id="v_far", L=L),
         ]
         antivortices = [
-            _make_vortex_token("a_xwrap", 15.5, 4.5, -1),
-            _make_vortex_token("a_ywrap", 7.5, 14.5, -1),
-            _make_vortex_token("a_diag", 14.5, 15.5, -1),
-            _make_vortex_token("a_far", 13.5, 13.5, -1),
+            make_vortex_token(15.5, 4.5, charge=-1, vortex_id="a_xwrap", L=L),
+            make_vortex_token(7.5, 14.5, charge=-1, vortex_id="a_ywrap", L=L),
+            make_vortex_token(14.5, 15.5, charge=-1, vortex_id="a_diag", L=L),
+            make_vortex_token(13.5, 13.5, charge=-1, vortex_id="a_far", L=L),
         ]
         for r_max in (2.0, 2.5, 4.0, 8.0):
             got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
@@ -571,7 +571,8 @@ class TestVectorizedParity:
                 vortices, antivortices, L, r_max=r_max, provenance=prov,
             )
             assert got == ref
-            _validate_pair_tokens(got["pairs"])
+            for tok in got["pairs"]:
+                validate_token(tok)
 
     @pytest.mark.parametrize("n_v,n_a", [(12, 7), (7, 12), (1, 5), (5, 1)])
     def test_rectangular_counts_parity(self, n_v: int, n_a: int):
@@ -579,19 +580,25 @@ class TestVectorizedParity:
         import numpy as np
 
         L = 32
-        prov = _prov(L=L)
+        prov = make_provenance(L=L)
         rng = np.random.default_rng(1234 + n_v * 31 + n_a)
         vortices = [
-            _make_vortex_token(
-                f"v{i:02d}", float(rng.integers(0, L)) + 0.5,
-                float(rng.integers(0, L)) + 0.5, +1,
+            make_vortex_token(
+                float(rng.integers(0, L)) + 0.5,
+                float(rng.integers(0, L)) + 0.5,
+                charge=+1,
+                vortex_id=f"v{i:02d}",
+                L=L,
             )
             for i in range(n_v)
         ]
         antivortices = [
-            _make_vortex_token(
-                f"a{j:02d}", float(rng.integers(0, L)) + 0.5,
-                float(rng.integers(0, L)) + 0.5, -1,
+            make_vortex_token(
+                float(rng.integers(0, L)) + 0.5,
+                float(rng.integers(0, L)) + 0.5,
+                charge=-1,
+                vortex_id=f"a{j:02d}",
+                L=L,
             )
             for j in range(n_a)
         ]
@@ -601,20 +608,21 @@ class TestVectorizedParity:
                 vortices, antivortices, L, r_max=r_max, provenance=prov,
             )
             assert got == ref
-            _validate_pair_tokens(got["pairs"])
+            for tok in got["pairs"]:
+                validate_token(tok)
 
     def test_exact_rmax_boundary_is_included(self):
         """Pairs with separation exactly equal to r_max must stay matched (strict >)."""
         L = 32
-        prov = _prov(L=L)
+        prov = make_provenance(L=L)
         # v0–a0 has exact PBC distance 3.0; v1–a1 has exact PBC distance 5.0 (3-4-5 triangle)
         vortices = [
-            _make_vortex_token("v0", 0.5, 0.5, +1),
-            _make_vortex_token("v1", 10.5, 10.5, +1),
+            make_vortex_token(0.5, 0.5, charge=+1, vortex_id="v0", L=L),
+            make_vortex_token(10.5, 10.5, charge=+1, vortex_id="v1", L=L),
         ]
         antivortices = [
-            _make_vortex_token("a0", 29.5, 0.5, -1),   # |29.5 - 0.5| = 29; L - 29 = 3.0
-            _make_vortex_token("a1", 13.5, 14.5, -1),  # hypot(3, 4) = 5.0
+            make_vortex_token(29.5, 0.5, charge=-1, vortex_id="a0", L=L),   # |29.5 - 0.5| = 29; L - 29 = 3.0
+            make_vortex_token(13.5, 14.5, charge=-1, vortex_id="a1", L=L),  # hypot(3, 4) = 5.0
         ]
         for r_max in (3.0, 5.0, math.nextafter(3.0, 0.0)):
             got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)

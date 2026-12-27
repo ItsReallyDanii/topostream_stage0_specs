@@ -24,10 +24,10 @@ import math
 import numba
 import numpy as np
 
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def compute_helicity(
     theta: np.ndarray,
@@ -107,6 +107,7 @@ def compute_helicity_ensemble(
 # ---------------------------------------------------------------------------
 # Internals — Numba-compiled per-site accumulation, no temporary (L, L) arrays
 # ---------------------------------------------------------------------------
+
 
 @numba.njit(cache=True)
 def _helicity_single_numba(theta: np.ndarray, T: float, J: float) -> float:

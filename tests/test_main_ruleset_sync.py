@@ -4,7 +4,6 @@ import json
 import subprocess
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "sync_main_ruleset.sh"
 RULESET = REPO_ROOT / ".github" / "rulesets" / "main.json"
@@ -27,7 +26,9 @@ def test_local_ruleset_fails_when_check_name_diverges(tmp_path):
     bad_ruleset = json.loads(RULESET.read_text(encoding="utf-8"))
     for rule in bad_ruleset["rules"]:
         if rule["type"] == "required_status_checks":
-            rule["parameters"]["required_status_checks"] = [{"context": "wrong-check-name"}]
+            rule["parameters"]["required_status_checks"] = [
+                {"context": "wrong-check-name"}
+            ]
 
     bad_path = tmp_path / "main.json"
     bad_path.write_text(json.dumps(bad_ruleset), encoding="utf-8")
@@ -229,7 +230,9 @@ def test_live_drift_check_omitted_auto_merge_warns_and_passes_with_flag(tmp_path
     assert "OK:" in result.stdout
 
 
-def test_live_drift_check_explicit_false_or_non_bool_auto_merge_fails_with_flag(tmp_path):
+def test_live_drift_check_explicit_false_or_non_bool_auto_merge_fails_with_flag(
+    tmp_path,
+):
     live_rules = [
         {"type": "deletion"},
         {"type": "non_fast_forward"},
@@ -295,9 +298,9 @@ def test_drift_audit_workflow_is_read_only_and_scheduled():
         assert "scripts/sync_main_ruleset.sh" in paths
     assert parsed.get("permissions") == {"contents": "read"}
     assert "./scripts/sync_main_ruleset.sh --check-local" in text
-    assert (
-        './scripts/sync_main_ruleset.sh --check --repo "${GITHUB_REPOSITORY}" --allow-unverified-auto-merge'
-        in text
+    expected_cmd = (
+        './scripts/sync_main_ruleset.sh --check --repo "${GITHUB_REPOSITORY}" '
+        "--allow-unverified-auto-merge"
     )
+    assert expected_cmd in text
     assert "GH_TOKEN: ${{ github.token }}" in text
-

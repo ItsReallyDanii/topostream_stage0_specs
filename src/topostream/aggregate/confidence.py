@@ -61,20 +61,28 @@ def _validate_model_name(model: Any) -> str:
         or ".." in Path(model).parts
     ):
         raise ValueError(
-            f"Invalid provenance.model {model!r}: path traversal or separator characters are not allowed"
+            f"Invalid provenance.model {model!r}: "
+            "path traversal or separator characters are not allowed"
         )
     if model not in ALLOWED_MODELS:
         raise ValueError(
-            f"Unsupported provenance.model {model!r}; allowed models: {sorted(ALLOWED_MODELS)}"
+            f"Unsupported provenance.model {model!r}; "
+            f"allowed models: {sorted(ALLOWED_MODELS)}"
         )
     return model
 
 
-def _validate_condition_params(L: Any, T: Any, seed: Any | None = None) -> tuple[int, float]:
+def _validate_condition_params(
+    L: Any, T: Any, seed: Any | None = None
+) -> tuple[int, float]:
     """Validate numeric condition parameters interpolated into output filenames."""
     if isinstance(L, bool) or not isinstance(L, int) or L <= 0:
         raise ValueError(f"Invalid provenance.L: expected positive int, got {L!r}")
-    if isinstance(T, bool) or not isinstance(T, (int, float)) or not math.isfinite(float(T)):
+    if (
+        isinstance(T, bool)
+        or not isinstance(T, (int, float))
+        or not math.isfinite(float(T))
+    ):
         raise ValueError(f"Invalid provenance.T: expected finite number, got {T!r}")
     if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
         raise ValueError(f"Invalid provenance.seed: expected int, got {seed!r}")
@@ -101,6 +109,7 @@ def _resolve_contained_path(base_dir: Path, filename: str) -> Path:
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def aggregate_results_dir(
     results_dir: str | Path,
     match_tolerance: float = DEFAULT_MATCH_TOLERANCE,
@@ -117,7 +126,8 @@ def aggregate_results_dir(
     """
     results_dir = Path(results_dir)
     token_files = sorted(
-        f for f in results_dir.glob("tokens_*.jsonl")
+        f
+        for f in results_dir.glob("tokens_*.jsonl")
         if not f.name.startswith("tokens_aggregated_")
     )
     if not token_files:
@@ -143,7 +153,9 @@ def aggregate_results_dir(
                     raise ValueError("Token missing valid 'provenance' object")
                 model = _validate_model_name(prov.get("model"))
                 L, T = _validate_condition_params(
-                    prov.get("L"), prov.get("T"), prov.get("seed"),
+                    prov.get("L"),
+                    prov.get("T"),
+                    prov.get("seed"),
                 )
                 key = (model, L, T)
                 seed = prov["seed"]
@@ -154,14 +166,18 @@ def aggregate_results_dir(
     for cond_key, seeds_dict in sorted(condition_seeds.items()):
         model, L, T = cond_key
         summary = compute_condition_aggregate(
-            seeds_dict, model=model, L=L, T=T,
+            seeds_dict,
+            model=model,
+            L=L,
+            T=T,
             match_tolerance=match_tolerance,
         )
         results[cond_key] = summary
 
         # Write condition-level aggregate artifact.
         agg_file = _resolve_contained_path(
-            results_dir, f"aggregate_{model}_{L}x{L}_T{T:.4f}.json",
+            results_dir,
+            f"aggregate_{model}_{L}x{L}_T{T:.4f}.json",
         )
         with agg_file.open("w") as f:
             json.dump(summary, f, indent=2, default=json_default)
@@ -221,7 +237,9 @@ def compute_condition_aggregate(
 
     # --- B) Per-vortex confidence via consensus clustering ---
     consensus = compute_per_vortex_confidence(
-        seeds_dict, L=L, match_tolerance=match_tolerance,
+        seeds_dict,
+        L=L,
+        match_tolerance=match_tolerance,
     )
 
     return {
@@ -255,23 +273,29 @@ def compute_per_vortex_confidence(
     for seed in seeds:
         for tok in seeds_dict[seed]:
             v = tok["vortex"]
-            all_vortices.append({
-                "x": v["x"],
-                "y": v["y"],
-                "charge": v["charge"],
-                "strength": v["strength"],
-                "seed": seed,
-                "id": v["id"],
-            })
+            all_vortices.append(
+                {
+                    "x": v["x"],
+                    "y": v["y"],
+                    "charge": v["charge"],
+                    "strength": v["strength"],
+                    "seed": seed,
+                    "id": v["id"],
+                }
+            )
 
     return _build_consensus_clusters(
-        all_vortices, L=L, match_tolerance=match_tolerance, N_seeds=N_seeds,
+        all_vortices,
+        L=L,
+        match_tolerance=match_tolerance,
+        N_seeds=N_seeds,
     )
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
 
 def _wrap_periodic_coords(coords: np.ndarray, L: float) -> np.ndarray:
     """Wrap 2D coordinates into [0, L) for periodic cKDTree queries.
@@ -314,9 +338,7 @@ def _build_consensus_clusters(
     search_r = match_tolerance * (1.0 + _EPS) + _EPS
 
     for charge_val in [+1, -1]:
-        candidates = [
-            v for v in all_vortices if v["charge"] == charge_val
-        ]
+        candidates = [v for v in all_vortices if v["charge"] == charge_val]
         if not candidates:
             continue
 
@@ -363,15 +385,17 @@ def _build_consensus_clusters(
             mean_x = float(np.mean([m["x"] for m in cluster_members]))
             mean_y = float(np.mean([m["y"] for m in cluster_members]))
 
-            clusters.append({
-                "x": mean_x,
-                "y": mean_y,
-                "charge": charge_val,
-                "strength": mean_strength,
-                "confidence": confidence,
-                "n_detections": len(cluster_members),
-                "detection_seeds": sorted(member_seeds),
-            })
+            clusters.append(
+                {
+                    "x": mean_x,
+                    "y": mean_y,
+                    "charge": charge_val,
+                    "strength": mean_strength,
+                    "confidence": confidence,
+                    "n_detections": len(cluster_members),
+                    "detection_seeds": sorted(member_seeds),
+                }
+            )
 
     return clusters
 
@@ -429,20 +453,24 @@ def _update_token_files(
     centroid_index = _build_centroid_index(consensus, L)
     box_L = float(L)
 
-    for seed, _ in seeds_dict.items():
+    for seed in seeds_dict:
         _validate_condition_params(L, T, seed)
         src_file = _resolve_contained_path(
-            results_dir, f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
+            results_dir,
+            f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
         )
         if not src_file.exists():
             continue
 
         dst_file = _resolve_contained_path(
-            results_dir, f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
+            results_dir,
+            f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
         )
 
         tokens: list[dict] = []
-        vortices_by_charge: dict[int, list[tuple[dict, float, float]]] = defaultdict(list)
+        vortices_by_charge: dict[int, list[tuple[dict, float, float]]] = defaultdict(
+            list
+        )
         with src_file.open() as f:
             for line in f:
                 line = line.strip()
@@ -492,7 +520,9 @@ def _update_token_files(
                             best_conf = c["confidence"]
                     tok["vortex"]["confidence"] = best_conf
                 else:
-                    tok["vortex"]["confidence"] = charge_clusters[int(idxs[m, 0])]["confidence"]
+                    tok["vortex"]["confidence"] = charge_clusters[int(idxs[m, 0])][
+                        "confidence"
+                    ]
 
         with dst_file.open("w") as f:
             for tok in tokens:

@@ -16,10 +16,34 @@ dependencies = [
 
 [project.optional-dependencies]
 plot = ["matplotlib>=3.7"]                   # optional: topostream plot sub-command
-dev  = ["pytest>=7.4", "pytest-cov", "pyyaml>=6.0"]
+dev  = [
+    "pytest>=7.4",
+    "pytest-cov",
+    "pyyaml>=6.0",
+    "ruff>=0.15",
+    "mypy>=1.10",
+    "pre-commit>=3.7",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "BLE", "C4", "UP", "RUF", "PERF", "FURB", "T201"]
+allowed-confusables = ["−", "–", "×", "Υ", "σ", "ρ"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["T201"]
+"scripts/**" = ["T201"]
+"benchmarks/**" = ["T201"]
+
+[tool.mypy]
+python_version = "3.10"
+disallow_untyped_defs = true
+ignore_missing_imports = true

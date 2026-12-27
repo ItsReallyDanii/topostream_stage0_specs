@@ -29,11 +29,17 @@ from topostream.simulate._mc_common import (
     _metropolis_sweep_core,
     _run_mc,
 )
-
+from topostream.simulate._mc_common import (
+    _run_xy_sweeps as _run_xy_sweeps,
+)
+from topostream.simulate._mc_common import (
+    _total_energy as _total_energy,
+)
 
 # ===================================================================
 # Numba-jitted core (NO pure-Python per-spin loops)
 # ===================================================================
+
 
 @numba.njit(cache=True)
 def _metropolis_sweep(
@@ -59,14 +65,13 @@ def _metropolis_sweep(
     -------
     energy_per_spin : float — total energy / L² after the sweep.
     """
-    return _metropolis_sweep_core(
-        theta, L, T, J, rng_state, step_size
-    )
+    return _metropolis_sweep_core(theta, L, T, J, rng_state, step_size)
 
 
 # ===================================================================
 # Public API
 # ===================================================================
+
 
 def run_xy(
     L: int,

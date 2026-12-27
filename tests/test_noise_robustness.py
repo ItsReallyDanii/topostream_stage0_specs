@@ -25,10 +25,10 @@ import pytest
 
 from tests.helpers import cold_xy_config, count_vortices
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _add_noise(theta: np.ndarray, sigma: float, seed: int = 99) -> np.ndarray:
     """Add Gaussian noise σ to spin angles (wrap back to [-π,π))."""
@@ -42,6 +42,7 @@ def _add_noise(theta: np.ndarray, sigma: float, seed: int = 99) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # §4.1 Spin perturbation
 # ---------------------------------------------------------------------------
+
 
 class TestSpinPerturbation:
     """SPEC_VALIDATION §4.1: add noise to converged config, re-extract."""

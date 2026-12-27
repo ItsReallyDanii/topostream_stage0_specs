@@ -7,6 +7,15 @@ validate:
 test:
 	python -m pytest tests/ -v
 
+lint:
+	ruff check src tests
+
+format-check:
+	ruff format --check src tests
+
+typecheck:
+	mypy src
+
 benchmark-check:
 	python benchmarks/stage1_xy_single_sweep/run_benchmark.py --check
 

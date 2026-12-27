@@ -44,6 +44,7 @@ CLOCK6_ALLOWED_ANGLES: np.ndarray = np.array(
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def compute_psi6(theta: np.ndarray) -> complex:
     """Sixfold order parameter ψ₆ (SPEC_FORMULAE §3).
 
@@ -143,11 +144,13 @@ def compute_clock6_order(theta: np.ndarray) -> float:
 
     # For each site, find the nearest clock state (by angular distance)
     # Shape: (n_sites, 6)
-    diffs = np.abs(np.arctan2(
-        np.sin(flat[:, np.newaxis] - CLOCK6_ALLOWED_ANGLES[np.newaxis, :]),
-        np.cos(flat[:, np.newaxis] - CLOCK6_ALLOWED_ANGLES[np.newaxis, :]),
-    ))
-    nearest = np.argmin(diffs, axis=1)   # index of nearest clock state per site
+    diffs = np.abs(
+        np.arctan2(
+            np.sin(flat[:, np.newaxis] - CLOCK6_ALLOWED_ANGLES[np.newaxis, :]),
+            np.cos(flat[:, np.newaxis] - CLOCK6_ALLOWED_ANGLES[np.newaxis, :]),
+        )
+    )
+    nearest = np.argmin(diffs, axis=1)  # index of nearest clock state per site
 
     # Count population per state and return maximum fraction
     counts = np.bincount(nearest, minlength=6)

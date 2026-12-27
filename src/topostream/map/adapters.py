@@ -24,10 +24,10 @@ from __future__ import annotations
 
 import numpy as np
 
-
 # ---------------------------------------------------------------------------
 # 1. Vector map → angle field  (inverse of to_vector_map)
 # ---------------------------------------------------------------------------
+
 
 def vector_map_to_theta(Mx: np.ndarray, My: np.ndarray) -> np.ndarray:
     """Recover spin angles from a 2-component vector map via arctan2.
@@ -78,6 +78,7 @@ def vector_map_to_theta(Mx: np.ndarray, My: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # 2. Scalar phase map → angle field  (identity adapter)
 # ---------------------------------------------------------------------------
+
 
 def scalar_phase_map_to_theta(phi: np.ndarray) -> np.ndarray:
     """Identity adapter: returns the input array wrapped into (−π, π].

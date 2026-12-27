@@ -57,6 +57,7 @@ _ENERGY_RESYNC_INTERVAL: int = 1000
 # Numba-jitted angle wrapping & Xorshift64 PRNG
 # ===================================================================
 
+
 @numba.njit(cache=True)
 def _wrap(dtheta: float) -> float:
     """Normative angle wrap: arctan2(sin(Δθ), cos(Δθ)) — SPEC_FORMULAE §1."""
@@ -92,6 +93,7 @@ def _xorshift_int(state: np.ndarray, n: int) -> int:
 # Numba-jitted Metropolis sweep core (continuous XY)
 # ===================================================================
 
+
 @numba.njit(cache=True)
 def _metropolis_sweep_core(
     theta: np.ndarray,
@@ -101,7 +103,7 @@ def _metropolis_sweep_core(
     rng_state: np.ndarray,
     step_size: float,
 ) -> float:
-    """One full Metropolis sweep over all L² sites (random order) for the continuous XY model.
+    """One full Metropolis sweep over all L² sites (random order) for continuous XY.
 
     Parameters
     ----------
@@ -257,7 +259,8 @@ def _run_xy_sweeps(
             sum_c = cos_t[ip, j] + cos_t[im, j] + cos_t[i, jp] + cos_t[i, jm]
             sum_s = sin_t[ip, j] + sin_t[im, j] + sin_t[i, jp] + sin_t[i, jm]
 
-            # Energy change: dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
+            # Energy change:
+            # dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
             dE = -J * ((c_new - c_old) * sum_c + (s_new - s_old) * sum_s)
 
             # Metropolis accept / reject
@@ -374,7 +377,7 @@ def _metropolis_sweep_clock6_int(
                 _xorshift_next(rng_state)
                 continue
         else:
-            shift = int(math.floor(dtheta_prop * _INV_STEP_ANGLE + 0.5))
+            shift = int(np.floor(dtheta_prop * _INV_STEP_ANGLE + 0.5))
             s_new = (s_old + shift) % 6
             if s_new == s_old:
                 _xorshift_next(rng_state)
@@ -391,7 +394,8 @@ def _metropolis_sweep_clock6_int(
         s_jp = state[i, jp]
         s_jm = state[i, jm]
 
-        # Energy change: dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
+        # Energy change:
+        # dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
         dE = (
             (_COS_TABLE[s_new, s_ip] - _COS_TABLE[s_old, s_ip])
             + (_COS_TABLE[s_new, s_im] - _COS_TABLE[s_old, s_im])
@@ -417,6 +421,7 @@ def _metropolis_sweep_clock6_int(
 # ===================================================================
 # Shared Python helpers & MC run driver
 # ===================================================================
+
 
 def _make_rng_state(seed: int) -> np.ndarray:
     """Create xorshift64 state from seed (must be nonzero)."""
@@ -450,7 +455,9 @@ def _check_thermalization(energy_trace: list[float]) -> None:
             "Thermalization check FAILED: |E_late − E_early|/|E_late| = %.4f "
             "(threshold 0.01). E_early=%.6f, E_late=%.6f. "
             "Consider doubling N_equil.",
-            ratio, E_early, E_late,
+            ratio,
+            E_early,
+            E_late,
         )
 
 
@@ -522,8 +529,19 @@ def _run_mc(
         if N_equil > 0:
             empty_energies = np.empty(0, dtype=np.float64)
             _run_xy_sweeps(
-                theta, cos_t, sin_t, order, L, T, J, rng_state, _STEP_SIZE,
-                N_equil, False, 0.0, empty_energies,
+                theta,
+                cos_t,
+                sin_t,
+                order,
+                L,
+                T,
+                J,
+                rng_state,
+                _STEP_SIZE,
+                N_equil,
+                False,
+                0.0,
+                empty_energies,
             )
 
         # --- Measurement ---
@@ -534,21 +552,43 @@ def _run_mc(
 
             # Sweep 0: always captured because 0 % N_thin == 0
             energy = _run_xy_sweeps(
-                theta, cos_t, sin_t, order, L, T, J, rng_state, _STEP_SIZE,
-                1, True, energy, energy_arr[0:1],
+                theta,
+                cos_t,
+                sin_t,
+                order,
+                L,
+                T,
+                J,
+                rng_state,
+                _STEP_SIZE,
+                1,
+                True,
+                energy,
+                energy_arr[0:1],
             )
             configs.append(theta.copy())
 
             done = 1
             while done < N_meas:
                 remaining = N_meas - done
-                chunk = N_thin if remaining >= N_thin else remaining
+                chunk = min(N_thin, remaining)
                 # Refresh energy from cached (cos_t, sin_t) at chunk boundaries
                 # to bound floating-point drift on long chains.
                 energy = _total_energy(cos_t, sin_t, L, J)
                 energy = _run_xy_sweeps(
-                    theta, cos_t, sin_t, order, L, T, J, rng_state, _STEP_SIZE,
-                    chunk, True, energy, energy_arr[done : done + chunk],
+                    theta,
+                    cos_t,
+                    sin_t,
+                    order,
+                    L,
+                    T,
+                    J,
+                    rng_state,
+                    _STEP_SIZE,
+                    chunk,
+                    True,
+                    energy,
+                    energy_arr[done : done + chunk],
                 )
                 done += chunk
                 if remaining >= N_thin:

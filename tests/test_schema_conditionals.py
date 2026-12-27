@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import pytest
 
-from topostream.io.schema_validate import validate_token
 from tests.helpers import make_provenance
-
+from topostream.io.schema_validate import validate_token
 
 # ---------------------------------------------------------------------------
 # Helper — build intentionally-invalid tokens
 # ---------------------------------------------------------------------------
+
 
 def _invalid_vortex_token() -> dict:
     """token_type='vortex' but the 'vortex' payload key is absent."""
@@ -57,6 +57,7 @@ def _invalid_sweep_delta_token() -> dict:
 # Tests — each invalid token MUST raise (schema validation fails loudly)
 # ---------------------------------------------------------------------------
 
+
 class TestSchemaConditionals:
     """Schema MUST enforce: token_type → required payload key present."""
 
@@ -73,7 +74,7 @@ class TestSchemaConditionals:
             validate_token(token)
 
     def test_sweep_delta_token_type_requires_sweep_delta_key(self):
-        """token_type='sweep_delta' without 'sweep_delta' payload must fail validation."""
+        """token_type='sweep_delta' without payload must fail validation."""
         token = _invalid_sweep_delta_token()
         with pytest.raises(Exception, match=r"(?i)(valid|schema|required|sweep_delta)"):
             validate_token(token)
@@ -82,6 +83,7 @@ class TestSchemaConditionals:
 # ---------------------------------------------------------------------------
 # Positive controls — ensure valid tokens still pass
 # ---------------------------------------------------------------------------
+
 
 class TestSchemaConditionalsPositiveControl:
     """Valid tokens must continue to pass validation (regression guard)."""
@@ -100,7 +102,7 @@ class TestSchemaConditionalsPositiveControl:
                 "confidence": 1.0,
             },
         }
-        validate_token(token)   # must not raise
+        validate_token(token)  # must not raise
 
     def test_valid_pair_token_passes(self):
         token = {
@@ -115,7 +117,7 @@ class TestSchemaConditionalsPositiveControl:
                 "r_max_used": 8.0,
             },
         }
-        validate_token(token)   # must not raise
+        validate_token(token)  # must not raise
 
     def test_valid_sweep_delta_token_passes(self):
         token = {
@@ -129,4 +131,4 @@ class TestSchemaConditionalsPositiveControl:
                 "delta_value": 0.05,
             },
         }
-        validate_token(token)   # must not raise
+        validate_token(token)  # must not raise

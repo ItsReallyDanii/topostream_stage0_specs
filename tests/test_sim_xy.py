@@ -24,24 +24,24 @@ import numba
 import numpy as np
 import pytest
 
+from tests.helpers import reference_bond_energy_per_spin
 from topostream.simulate._mc_common import (
     _run_xy_sweeps,
     _total_energy,
 )
 from topostream.simulate.xy_numba import (
-    run_xy,
+    _STEP_SIZE,
+    _make_rng_state,
+    _metropolis_sweep,
     init_config,
     metropolis_sweep,
-    _metropolis_sweep,
-    _make_rng_state,
-    _STEP_SIZE,
+    run_xy,
 )
-from tests.helpers import reference_bond_energy_per_spin
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _mean_abs_cos(theta: np.ndarray) -> float:
     """Mean |cos θ| over all sites — simple order proxy.
@@ -52,6 +52,7 @@ def _mean_abs_cos(theta: np.ndarray) -> float:
 # ---------------------------------------------------------------------------
 # 1. init_config
 # ---------------------------------------------------------------------------
+
 
 class TestInitConfig:
     def test_shape(self):
@@ -82,6 +83,7 @@ class TestInitConfig:
 # 2. metropolis_sweep
 # ---------------------------------------------------------------------------
 
+
 class TestMetropolisSweep:
     def test_returns_theta_and_energy(self):
         theta = init_config(16, seed=42)
@@ -107,14 +109,20 @@ class TestMetropolisSweep:
 # 3. run_xy — full chain
 # ---------------------------------------------------------------------------
 
+
 class TestRunXY:
     """Use small L and short chains to keep tests fast."""
 
     def test_returns_dict(self):
         result = run_xy(L=8, T=1.0, N_equil=10, N_meas=100, N_thin=10, seed=42)
         assert isinstance(result, dict)
-        for key in ("configs", "helicity", "helicity_err",
-                     "energy_per_spin", "provenance"):
+        for key in (
+            "configs",
+            "helicity",
+            "helicity_err",
+            "energy_per_spin",
+            "provenance",
+        ):
             assert key in result, f"Missing key: {key}"
 
     def test_config_count(self):
@@ -157,32 +165,35 @@ class TestRunXY:
 # 4. Determinism
 # ---------------------------------------------------------------------------
 
+
 class TestDeterminism:
     def test_same_seed_same_configs(self):
         r1 = run_xy(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         r2 = run_xy(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         assert len(r1["configs"]) == len(r2["configs"])
-        for c1, c2 in zip(r1["configs"], r2["configs"]):
+        for c1, c2 in zip(r1["configs"], r2["configs"], strict=True):
             np.testing.assert_array_equal(c1, c2)
 
     def test_same_energy_trace(self):
         r1 = run_xy(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         r2 = run_xy(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
-        np.testing.assert_array_equal(r1["energy_per_spin"],
-                                      r2["energy_per_spin"])
+        np.testing.assert_array_equal(r1["energy_per_spin"], r2["energy_per_spin"])
 
     def test_different_seeds_differ(self):
         r1 = run_xy(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         r2 = run_xy(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=43)
         # At least one config should differ
-        any_diff = any(not np.allclose(c1, c2)
-                       for c1, c2 in zip(r1["configs"], r2["configs"]))
+        any_diff = any(
+            not np.allclose(c1, c2)
+            for c1, c2 in zip(r1["configs"], r2["configs"], strict=True)
+        )
         assert any_diff
 
 
 # ---------------------------------------------------------------------------
 # 5. Physical sanity — order vs disorder
 # ---------------------------------------------------------------------------
+
 
 class TestPhysicalSanity:
     """Handoff gate: low-T ordered, high-T disordered, Υ ordering."""
@@ -192,8 +203,7 @@ class TestPhysicalSanity:
 
         We use a short chain since at low T the spins barely move.
         """
-        result = run_xy(L=8, T=0.1, N_equil=100, N_meas=200,
-                        N_thin=50, seed=42)
+        result = run_xy(L=8, T=0.1, N_equil=100, N_meas=200, N_thin=50, seed=42)
         # Check last config
         order = _mean_abs_cos(result["configs"][-1])
         assert order > 0.9, f"Cold config: mean |cos θ| = {order:.3f}, expected > 0.9"
@@ -212,8 +222,7 @@ class TestPhysicalSanity:
         averaging.  Let's interpret "mean |cos θ|" as the MAGNETISATION
         magnitude |⟨cos θ⟩| (vector average), not the scalar average.
         """
-        result = run_xy(L=16, T=2.0, N_equil=200, N_meas=200,
-                        N_thin=50, seed=42)
+        result = run_xy(L=16, T=2.0, N_equil=200, N_meas=200, N_thin=50, seed=42)
         cfg = result["configs"][-1]
         # Magnetisation: |mean(cos θ)| ≈ 0 for disordered
         mag = abs(float(np.mean(np.cos(cfg))))
@@ -224,10 +233,8 @@ class TestPhysicalSanity:
 
         Using L=16 instead of 32 for speed; the ordering should hold.
         """
-        r_cold = run_xy(L=16, T=0.6, N_equil=500, N_meas=500,
-                        N_thin=50, seed=42)
-        r_hot = run_xy(L=16, T=1.2, N_equil=500, N_meas=500,
-                       N_thin=50, seed=42)
+        r_cold = run_xy(L=16, T=0.6, N_equil=500, N_meas=500, N_thin=50, seed=42)
+        r_hot = run_xy(L=16, T=1.2, N_equil=500, N_meas=500, N_thin=50, seed=42)
         assert r_cold["helicity"] > r_hot["helicity"], (
             f"Υ(T=0.6)={r_cold['helicity']:.4f} should exceed "
             f"Υ(T=1.2)={r_hot['helicity']:.4f}"
@@ -237,6 +244,7 @@ class TestPhysicalSanity:
 # ---------------------------------------------------------------------------
 # 6. Numba JIT guard
 # ---------------------------------------------------------------------------
+
 
 class TestNumbaJit:
     """The core sweep function must be Numba-jitted."""
@@ -261,40 +269,40 @@ class TestNumbaJit:
 # 7. Thermalization check
 # ---------------------------------------------------------------------------
 
+
 class TestThermalization:
     def test_converged_run_passes(self):
         """A well-equilibrated run should not raise."""
         # This implicitly tests _check_thermalization via run_xy
-        result = run_xy(L=8, T=1.0, N_equil=200, N_meas=200,
-                        N_thin=50, seed=42)
+        result = run_xy(L=8, T=1.0, N_equil=200, N_meas=200, N_thin=50, seed=42)
         assert len(result["energy_per_spin"]) == 200
 
     def test_energy_decreases_on_average_for_cold(self):
         """At low T starting from random init, energy should decrease
         during equilibration (we see a downward trend in early energy)."""
-        result = run_xy(L=8, T=0.3, N_equil=50, N_meas=200,
-                        N_thin=50, seed=42)
+        result = run_xy(L=8, T=0.3, N_equil=50, N_meas=200, N_thin=50, seed=42)
         # Early energy should be higher (less negative) than late energy
         n = len(result["energy_per_spin"])
         q = n // 4
         E_early = np.mean(result["energy_per_spin"][:q])
         E_late = np.mean(result["energy_per_spin"][-q:])
         # At low T, E_late should be ≤ E_early (more negative = lower energy)
-        assert E_late <= E_early + 0.05, (
-            f"E_early={E_early:.4f}, E_late={E_late:.4f}"
-        )
+        assert E_late <= E_early + 0.05, f"E_early={E_early:.4f}, E_late={E_late:.4f}"
 
 
 # ---------------------------------------------------------------------------
 # 8. Cached-trig equivalence, edge cases, and speedup regression
 # ---------------------------------------------------------------------------
 
+
 class TestCachedTrigEquivalenceAndRegression:
     def test_matches_direct_bond_energy_within_1e12(self):
         """Incremental energy trace matches direct bond-sum energy within 1e-12."""
         L, T, J = 16, 0.9, 1.0
         result = run_xy(L=L, T=T, J=J, N_equil=50, N_meas=200, N_thin=1, seed=42)
-        for cfg, e_inc in zip(result["configs"], result["energy_per_spin"]):
+        for cfg, e_inc in zip(
+            result["configs"], result["energy_per_spin"], strict=True
+        ):
             e_direct = reference_bond_energy_per_spin(cfg, J=J)
             assert abs(e_inc - e_direct) <= 1e-12, (
                 f"Incremental energy {e_inc} differs from direct {e_direct} "
@@ -302,7 +310,7 @@ class TestCachedTrigEquivalenceAndRegression:
             )
 
     def test_matches_baseline_metropolis_sweep_trajectory(self):
-        """Batched cached-trig run_xy matches single-sweep _metropolis_sweep baseline."""
+        """Batched cached-trig run_xy matches _metropolis_sweep baseline."""
         L, T, J = 16, 0.9, 1.0
         N_equil, N_meas, N_thin, seed = 40, 120, 15, 42
 
@@ -324,7 +332,7 @@ class TestCachedTrigEquivalenceAndRegression:
         )
 
         assert len(result["configs"]) == len(configs_ref)
-        for c_opt, c_ref in zip(result["configs"], configs_ref):
+        for c_opt, c_ref in zip(result["configs"], configs_ref, strict=True):
             np.testing.assert_allclose(c_opt, c_ref, atol=1e-12, rtol=0.0)
         np.testing.assert_allclose(
             result["energy_per_spin"], energy_ref, atol=1e-12, rtol=0.0
@@ -335,7 +343,9 @@ class TestCachedTrigEquivalenceAndRegression:
         result = run_xy(L=8, T=1.0, N_equil=0, N_meas=25, N_thin=1, seed=42)
         assert len(result["configs"]) == 25
         assert len(result["energy_per_spin"]) == 25
-        for cfg, e_inc in zip(result["configs"], result["energy_per_spin"]):
+        for cfg, e_inc in zip(
+            result["configs"], result["energy_per_spin"], strict=True
+        ):
             assert abs(e_inc - reference_bond_energy_per_spin(cfg)) <= 1e-12
 
     def test_edge_case_thin_greater_than_meas(self):
@@ -343,10 +353,13 @@ class TestCachedTrigEquivalenceAndRegression:
         result = run_xy(L=8, T=1.0, N_equil=5, N_meas=12, N_thin=50, seed=42)
         assert len(result["configs"]) == 1
         assert len(result["energy_per_spin"]) == 12
-        assert abs(
-            result["energy_per_spin"][0]
-            - reference_bond_energy_per_spin(result["configs"][0])
-        ) <= 1e-12
+        assert (
+            abs(
+                result["energy_per_spin"][0]
+                - reference_bond_energy_per_spin(result["configs"][0])
+            )
+            <= 1e-12
+        )
 
     def test_edge_case_meas_not_divisible_by_thin(self):
         """N_meas not divisible by N_thin captures exact sweep_idx % N_thin == 0."""
@@ -355,10 +368,13 @@ class TestCachedTrigEquivalenceAndRegression:
         assert len(result["configs"]) == 3
         assert len(result["energy_per_spin"]) == 23
         for idx, sweep_idx in enumerate((0, 10, 20)):
-            assert abs(
-                result["energy_per_spin"][sweep_idx]
-                - reference_bond_energy_per_spin(result["configs"][idx])
-            ) <= 1e-12
+            assert (
+                abs(
+                    result["energy_per_spin"][sweep_idx]
+                    - reference_bond_energy_per_spin(result["configs"][idx])
+                )
+                <= 1e-12
+            )
 
     def test_edge_case_zero_meas_raises_no_configs(self):
         """N_meas=0 avoids indexing errors and raises ValueError in helicity."""
@@ -381,7 +397,7 @@ class TestCachedTrigEquivalenceAndRegression:
         rng_ref = _make_rng_state(seed)
         for _ in range(N_equil):
             _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
-        for sweep_idx in range(N_meas):
+        for _ in range(N_meas):
             _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
         t_base = time.perf_counter() - t0
 
@@ -399,6 +415,7 @@ class TestCachedTrigEquivalenceAndRegression:
 # ---------------------------------------------------------------------------
 # 9. L=8 XY equilibrium benchmark against independent von Mises heat-bath
 # ---------------------------------------------------------------------------
+
 
 def _xy_von_mises_heatbath_reference(
     L: int, T: float, J: float, n_equil: int, n_meas: int, n_thin: int, seed: int
@@ -432,7 +449,9 @@ def _xy_von_mises_heatbath_reference(
         new_angles = np.empty_like(R)
         zero_mask = kappa < 1e-12
         if np.any(zero_mask):
-            new_angles[zero_mask] = rng.uniform(-math.pi, math.pi, size=int(np.sum(zero_mask)))
+            new_angles[zero_mask] = rng.uniform(
+                -math.pi, math.pi, size=int(np.sum(zero_mask))
+            )
         if np.any(~zero_mask):
             new_angles[~zero_mask] = rng.vonmises(mu[~zero_mask], kappa[~zero_mask])
         theta[ii, jj] = np.arctan2(np.sin(new_angles), np.cos(new_angles))
@@ -459,16 +478,20 @@ class TestEquilibriumBenchmarksXY:
 
     @pytest.mark.parametrize("T", [0.8, 1.5])
     def test_L8_equilibrium_matches_von_mises_heatbath(self, T: float):
-        """L=8 run_xy agrees with independent conditional von Mises heat-bath sampler."""
+        """L=8 run_xy agrees with independent von Mises heat-bath sampler."""
         mc_energies = []
         mc_helicities = []
         hb_energies = []
         hb_helicities = []
         for seed in (42, 43, 44, 45):
-            res = run_xy(L=8, T=T, J=1.0, N_equil=500, N_meas=2000, N_thin=10, seed=seed)
+            res = run_xy(
+                L=8, T=T, J=1.0, N_equil=500, N_meas=2000, N_thin=10, seed=seed
+            )
             mc_energies.append(float(np.mean(res["energy_per_spin"])))
             mc_helicities.append(float(res["helicity"]))
-            e_hb, h_hb = _xy_von_mises_heatbath_reference(8, T, 1.0, 200, 1000, 5, seed + 100)
+            e_hb, h_hb = _xy_von_mises_heatbath_reference(
+                8, T, 1.0, 200, 1000, 5, seed + 100
+            )
             hb_energies.append(e_hb)
             hb_helicities.append(h_hb)
 
@@ -478,8 +501,11 @@ class TestEquilibriumBenchmarksXY:
         hb_h = float(np.mean(hb_helicities))
 
         assert mc_e < 0.0
-        assert abs(mc_e - hb_e) < 0.05, f"L=8 XY T={T}: MC <e>={mc_e:.4f} vs HB={hb_e:.4f}"
-        assert abs(mc_h - hb_h) < 0.08, f"L=8 XY T={T}: MC Y={mc_h:.4f} vs HB={hb_h:.4f}"
+        assert abs(mc_e - hb_e) < 0.05, (
+            f"L=8 XY T={T}: MC <e>={mc_e:.4f} vs HB={hb_e:.4f}"
+        )
+        assert abs(mc_h - hb_h) < 0.08, (
+            f"L=8 XY T={T}: MC Y={mc_h:.4f} vs HB={hb_h:.4f}"
+        )
         if T < 1.0:
             assert mc_h > 0.5
-

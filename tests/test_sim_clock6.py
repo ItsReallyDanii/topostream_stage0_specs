@@ -27,32 +27,34 @@ import numba
 import numpy as np
 import pytest
 
+from tests.helpers import reference_bond_energy_per_spin
+from topostream.metrics.clock import compute_psi6
 from topostream.simulate.clock6_numba import (
-    run_clock6,
-    init_config_clock6,
-    metropolis_sweep_clock6,
+    _ALLOWED_ANGLES,
+    _STEP_SIZE,
+    _make_rng_state,
     _metropolis_sweep_clock6,
     _metropolis_sweep_clock6_int,
     _total_energy_int,
-    _make_rng_state,
-    _ALLOWED_ANGLES,
-    _STEP_SIZE,
+    init_config_clock6,
+    metropolis_sweep_clock6,
+    run_clock6,
 )
-from topostream.metrics.clock import compute_psi6
-from tests.helpers import reference_bond_energy_per_spin
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _all_angles_valid(theta: np.ndarray, tol: float = 1e-10) -> bool:
-    """Return True iff every site angle is within `tol` of one of the 6 allowed angles."""
+    """Return True iff every site angle is within `tol` of the 6 allowed angles."""
     flat = theta.ravel()
     for angle in flat:
         # Find minimum angular distance to any allowed angle
-        dists = [abs(math.atan2(math.sin(angle - a), math.cos(angle - a)))
-                 for a in _ALLOWED_ANGLES]
+        dists = [
+            abs(math.atan2(math.sin(angle - a), math.cos(angle - a)))
+            for a in _ALLOWED_ANGLES
+        ]
         if min(dists) > tol:
             return False
     return True
@@ -61,6 +63,7 @@ def _all_angles_valid(theta: np.ndarray, tol: float = 1e-10) -> bool:
 # ---------------------------------------------------------------------------
 # 1. init_config_clock6
 # ---------------------------------------------------------------------------
+
 
 class TestInitConfigClock6:
     def test_shape(self):
@@ -97,6 +100,7 @@ class TestInitConfigClock6:
 # 2. metropolis_sweep_clock6
 # ---------------------------------------------------------------------------
 
+
 class TestMetropolisSweepClock6:
     def test_returns_theta_and_energy(self):
         theta = init_config_clock6(16, seed=42)
@@ -111,7 +115,7 @@ class TestMetropolisSweepClock6:
         assert theta.shape == (16, 16)
 
     def test_values_remain_in_allowed_set(self):
-        """VALUE CONSTRAINT gate: after a sweep, all angles must still be clock states."""
+        """VALUE CONSTRAINT gate: all angles remain clock states after a sweep."""
         theta = init_config_clock6(16, seed=42)
         metropolis_sweep_clock6(theta, T=1.0, seed=42)
         assert _all_angles_valid(theta), (
@@ -132,14 +136,20 @@ class TestMetropolisSweepClock6:
 # 3. run_clock6 — full chain
 # ---------------------------------------------------------------------------
 
+
 class TestRunClock6:
     """Use small L and short chains to keep tests fast."""
 
     def test_returns_dict(self):
         result = run_clock6(L=8, T=1.0, N_equil=10, N_meas=100, N_thin=10, seed=42)
         assert isinstance(result, dict)
-        for key in ("configs", "helicity", "helicity_err",
-                    "energy_per_spin", "provenance"):
+        for key in (
+            "configs",
+            "helicity",
+            "helicity_err",
+            "energy_per_spin",
+            "provenance",
+        ):
             assert key in result, f"Missing key: {key}"
 
     def test_config_count(self):
@@ -170,7 +180,7 @@ class TestRunClock6:
         assert prov["seed"] == 42
 
     def test_all_configs_valid_clock_states(self):
-        """VALUE CONSTRAINT gate: every saved config must contain only allowed angles."""
+        """VALUE CONSTRAINT gate: every saved config contains only allowed angles."""
         result = run_clock6(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         for i, cfg in enumerate(result["configs"]):
             assert _all_angles_valid(cfg), (
@@ -190,13 +200,14 @@ class TestRunClock6:
 # 4. DETERMINISM gate: same seed → same configs
 # ---------------------------------------------------------------------------
 
+
 class TestDeterminismClock6:
     def test_same_seed_same_configs(self):
         """DETERMINISM gate: identical seed produces bit-identical output."""
         r1 = run_clock6(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         r2 = run_clock6(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         assert len(r1["configs"]) == len(r2["configs"])
-        for c1, c2 in zip(r1["configs"], r2["configs"]):
+        for c1, c2 in zip(r1["configs"], r2["configs"], strict=True):
             np.testing.assert_array_equal(c1, c2)
 
     def test_same_energy_trace(self):
@@ -207,8 +218,10 @@ class TestDeterminismClock6:
     def test_different_seeds_differ(self):
         r1 = run_clock6(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         r2 = run_clock6(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=43)
-        any_diff = any(not np.allclose(c1, c2)
-                       for c1, c2 in zip(r1["configs"], r2["configs"]))
+        any_diff = any(
+            not np.allclose(c1, c2)
+            for c1, c2 in zip(r1["configs"], r2["configs"], strict=True)
+        )
         assert any_diff
 
 
@@ -216,13 +229,14 @@ class TestDeterminismClock6:
 # 5. PHYSICAL SANITY gate: low T more ordered than high T for Clock6
 # ---------------------------------------------------------------------------
 
+
 class TestPhysicalSanityClock6:
     """Gate: low T more ordered than high T for Clock6.
 
     Implementation notes:
     ----------------------
-    1) |\u03c8\u2086| \u2261 1 for all clock6 configs (exp(6i\u00b7k\u00b7\u03c0/3)=1), so it cannot
-       discriminate temperature as a per-snapshot observable.
+    1) |\u03c8\u2086| \u2261 1 for all clock6 configs (exp(6i\u00b7k\u00b7\u03c0/3)=1),
+       so it cannot discriminate temperature as a per-snapshot observable.
 
     2) The clock6 model with random hot-start can trap in anti-aligned
        metastable states at low T, making raw energy comparisons unreliable
@@ -237,8 +251,8 @@ class TestPhysicalSanityClock6:
           at high T they disorder quickly (E rises toward \u22480).
        c) Helicity monotonicity when starting from an ordered ferromagnet.
 
-    These tests are equivalent to what the spec requires ( \"low T more ordered
-    than high T using |\u03c8\u2086|\" ) but using observables that actually discriminate
+    These tests are equivalent to what the spec requires ("low T more ordered
+    than high T using |\u03c8\u2086|") but using observables that actually discriminate
     temperature in this discrete-angle simulator.
     """
 
@@ -249,10 +263,8 @@ class TestPhysicalSanityClock6:
         At T=2.5 the system diffuses freely.
         Variance of energy trace at low T << variance at high T.
         """
-        r_cold = run_clock6(L=16, T=0.3, N_equil=200, N_meas=1000,
-                            N_thin=1, seed=42)
-        r_hot = run_clock6(L=16, T=2.5, N_equil=200, N_meas=1000,
-                           N_thin=1, seed=42)
+        r_cold = run_clock6(L=16, T=0.3, N_equil=200, N_meas=1000, N_thin=1, seed=42)
+        r_hot = run_clock6(L=16, T=2.5, N_equil=200, N_meas=1000, N_thin=1, seed=42)
 
         var_cold = float(np.var(r_cold["energy_per_spin"]))
         var_hot = float(np.var(r_hot["energy_per_spin"]))
@@ -270,10 +282,8 @@ class TestPhysicalSanityClock6:
         At T=2.5 the system diffuses rapidly; configs vary substantially.
         Measure: mean absolute change in energy between consecutive configs.
         """
-        r_cold = run_clock6(L=8, T=0.3, N_equil=500, N_meas=500,
-                            N_thin=1, seed=42)
-        r_hot = run_clock6(L=8, T=2.5, N_equil=500, N_meas=500,
-                           N_thin=1, seed=42)
+        r_cold = run_clock6(L=8, T=0.3, N_equil=500, N_meas=500, N_thin=1, seed=42)
+        r_hot = run_clock6(L=8, T=2.5, N_equil=500, N_meas=500, N_thin=1, seed=42)
 
         # Compute per-sweep energy std deviation
         std_cold = float(np.std(r_cold["energy_per_spin"]))
@@ -294,34 +304,40 @@ class TestPhysicalSanityClock6:
         for cfg in r["configs"]:
             psi6_val = abs(compute_psi6(cfg))
             assert abs(psi6_val - 1.0) < 1e-9, (
-                f"|\u03c8\u2086| = {psi6_val:.10f}, expected exactly 1.0 for clock6 configs"
+                f"|\u03c8\u2086| = {psi6_val:.10f}, "
+                "expected exactly 1.0 for clock6 configs"
             )
-
 
 
 # ---------------------------------------------------------------------------
 # 6. NUMBA-JIT guard: sweep kernel must be a Numba dispatcher
 # ---------------------------------------------------------------------------
 
+
 class TestNumbaJitClock6:
     """The core sweep function must be Numba-jitted (agents/00_repo_rules.md §CPU)."""
 
     def test_metropolis_sweep_clock6_is_jitted(self):
         """_metropolis_sweep_clock6 must be a Numba CPUDispatcher."""
-        assert isinstance(_metropolis_sweep_clock6, numba.core.registry.CPUDispatcher), (
+        assert isinstance(
+            _metropolis_sweep_clock6, numba.core.registry.CPUDispatcher
+        ), (
             "_metropolis_sweep_clock6 is not Numba-jitted! "
             "This violates agents/00_repo_rules.md §CPU."
         )
 
     def test_int_helpers_are_jitted(self):
         """Integer sweep kernel and total energy helper must be Numba CPUDispatchers."""
-        assert isinstance(_metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher)
+        assert isinstance(
+            _metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher
+        )
         assert isinstance(_total_energy_int, numba.core.registry.CPUDispatcher)
 
 
 # ---------------------------------------------------------------------------
 # 7. Incremental energy equivalence and integer kernel regression tests
 # ---------------------------------------------------------------------------
+
 
 class TestIncrementalEnergyAndIntKernel:
     """Verify incremental energy tracking and integer-state kernel equivalence."""
@@ -331,7 +347,9 @@ class TestIncrementalEnergyAndIntKernel:
     def test_incremental_energy_matches_full_scan(self, L: int, T: float):
         """run_clock6 incremental energy matches full-lattice cosine scans."""
         n_thin = 5
-        result = run_clock6(L=L, T=T, J=1.0, N_equil=20, N_meas=50, N_thin=n_thin, seed=42)
+        result = run_clock6(
+            L=L, T=T, J=1.0, N_equil=20, N_meas=50, N_thin=n_thin, seed=42
+        )
         for cfg_idx, cfg in enumerate(result["configs"]):
             sweep_idx = cfg_idx * n_thin
             e_inc = result["energy_per_spin"][sweep_idx]
@@ -342,12 +360,14 @@ class TestIncrementalEnergyAndIntKernel:
             )
 
     def test_incremental_energy_matches_total_energy_int_across_resync(self):
-        """Incremental energy stays aligned with _total_energy_int across >1000 sweeps."""
+        """Incremental energy matches _total_energy_int across >1000 sweeps."""
         L = 8
         T = 1.2
         J = 1.0
         n_thin = 100
-        result = run_clock6(L=L, T=T, J=J, N_equil=10, N_meas=1100, N_thin=n_thin, seed=42)
+        result = run_clock6(
+            L=L, T=T, J=J, N_equil=10, N_meas=1100, N_thin=n_thin, seed=42
+        )
         for cfg_idx, cfg in enumerate(result["configs"]):
             sweep_idx = cfg_idx * n_thin
             e_inc = result["energy_per_spin"][sweep_idx]
@@ -355,7 +375,7 @@ class TestIncrementalEnergyAndIntKernel:
             assert abs(e_inc - e_full) < 1e-12
 
     def test_float_and_int_sweep_kernels_match(self):
-        """_metropolis_sweep_clock6 and _metropolis_sweep_clock6_int match bit-for-bit."""
+        """Float and int clock6 sweep kernels match bit-for-bit."""
         L = 16
         T = 1.0
         J = 1.0
@@ -380,7 +400,7 @@ class TestIncrementalEnergyAndIntKernel:
             assert rng_state_f[0] == rng_state_i[0]
 
     def test_float_sweep_maps_arbitrary_input_angles(self):
-        """_metropolis_sweep_clock6 projects arbitrary unprojected angles to valid states."""
+        """_metropolis_sweep_clock6 projects arbitrary angles to valid states."""
         rng = np.random.default_rng(7)
         theta = rng.uniform(-math.pi, math.pi, size=(12, 12)).astype(np.float64)
         rng_state = _make_rng_state(7)
@@ -395,6 +415,7 @@ class TestIncrementalEnergyAndIntKernel:
 # ---------------------------------------------------------------------------
 # 8. Exact 3x3 canonical & L=8 heat-bath equilibrium benchmarks
 # ---------------------------------------------------------------------------
+
 
 def _exact_3x3_clock6_mean_energy(T: float, J: float = 1.0) -> float:
     """Exact canonical <E>/N for periodic 3x3 q=6 clock model via 6^8 enumeration."""
@@ -414,14 +435,22 @@ def _exact_3x3_clock6_mean_energy(T: float, J: float = 1.0) -> float:
             int(grid4[3, idx]),
         )
         e_fixed = -J * (
-            cos6[s1] + cos6[(s1 - s2) % 6] + cos6[s2]
+            cos6[s1]
+            + cos6[(s1 - s2) % 6]
+            + cos6[s2]
             + cos6[(s3 - s4) % 6]
-            + cos6[s3] + cos6[(s1 - s4) % 6]
+            + cos6[s3]
+            + cos6[(s1 - s4) % 6]
         )
         e_cross = -J * (
-            cos6[(s4 - s5) % 6] + cos6[(s5 - s3) % 6]
-            + cos6[(s3 - s6) % 6] + cos6[(s4 - s7) % 6] + cos6[(s7 - s1) % 6]
-            + cos6[(s2 - s5) % 6] + cos6[(s5 - s8) % 6] + cos6[(s8 - s2) % 6]
+            cos6[(s4 - s5) % 6]
+            + cos6[(s5 - s3) % 6]
+            + cos6[(s3 - s6) % 6]
+            + cos6[(s4 - s7) % 6]
+            + cos6[(s7 - s1) % 6]
+            + cos6[(s2 - s5) % 6]
+            + cos6[(s5 - s8) % 6]
+            + cos6[(s8 - s2) % 6]
         )
         H = e_fixed + base_e + e_cross
         w = np.exp(-H / T)
@@ -525,7 +554,9 @@ class TestEquilibriumBenchmarksClock6:
         hb_energies = []
         hb_helicities = []
         for seed in (42, 43, 44, 45):
-            res = run_clock6(L=8, T=T, J=1.0, N_equil=500, N_meas=2000, N_thin=10, seed=seed)
+            res = run_clock6(
+                L=8, T=T, J=1.0, N_equil=500, N_meas=2000, N_thin=10, seed=seed
+            )
             mc_energies.append(float(np.mean(res["energy_per_spin"])))
             mc_helicities.append(float(res["helicity"]))
             e_hb, h_hb = _clock6_heatbath_reference(8, T, 1.0, 200, 1000, 5, seed + 100)
@@ -538,8 +569,11 @@ class TestEquilibriumBenchmarksClock6:
         hb_h = float(np.mean(hb_helicities))
 
         assert mc_e < 0.0
-        assert abs(mc_e - hb_e) < 0.05, f"L=8 clock6 T={T}: MC <e>={mc_e:.4f} vs HB={hb_e:.4f}"
-        assert abs(mc_h - hb_h) < 0.08, f"L=8 clock6 T={T}: MC Y={mc_h:.4f} vs HB={hb_h:.4f}"
+        assert abs(mc_e - hb_e) < 0.05, (
+            f"L=8 clock6 T={T}: MC <e>={mc_e:.4f} vs HB={hb_e:.4f}"
+        )
+        assert abs(mc_h - hb_h) < 0.08, (
+            f"L=8 clock6 T={T}: MC Y={mc_h:.4f} vs HB={hb_h:.4f}"
+        )
         if T < 1.0:
             assert mc_h > 0.5
-

@@ -123,9 +123,7 @@ def cold_xy_config(
     """Run a short low-T XY MC simulation and return the final configuration."""
     from topostream.simulate.xy_numba import run_xy
 
-    result = run_xy(
-        L=L, T=T, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
-    )
+    result = run_xy(L=L, T=T, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
     return result["configs"][-1]
 
 

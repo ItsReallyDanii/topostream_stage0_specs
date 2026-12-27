@@ -29,13 +29,15 @@ _SCHEMA_PATH = _CANONICAL_SCHEMA_PATH
 _SCHEMA_VERSION_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+\Z")
 _TOKEN_TYPES = frozenset(("vortex", "pair", "sweep_delta"))
 _MODELS = frozenset(("XY", "clock6", "map_mode"))
-_DELTA_TYPES = frozenset((
-    "vortex_density_change",
-    "pairing_fraction_change",
-    "pair_count_change",
-    "free_vortex_count_change",
-    "psi6_change",
-))
+_DELTA_TYPES = frozenset(
+    (
+        "vortex_density_change",
+        "pairing_fraction_change",
+        "pair_count_change",
+        "free_vortex_count_change",
+        "psi6_change",
+    )
+)
 _REGIME_LABELS = frozenset(("disordered", "QLRO", "clock_ordered", "unknown"))
 
 _isfinite = math.isfinite
@@ -43,8 +45,7 @@ _isfinite = math.isfinite
 
 def _is_canonical_schema() -> bool:
     return (
-        _SCHEMA_PATH is _CANONICAL_SCHEMA_PATH
-        or _SCHEMA_PATH == _CANONICAL_SCHEMA_PATH
+        _SCHEMA_PATH is _CANONICAL_SCHEMA_PATH or _SCHEMA_PATH == _CANONICAL_SCHEMA_PATH
     )
 
 
@@ -192,7 +193,10 @@ def _fast_validate_canonical(token: Any) -> bool:
     except KeyError:
         return False
 
-    if type(schema_version) is not str or _SCHEMA_VERSION_RE.match(schema_version) is None:
+    if (
+        type(schema_version) is not str
+        or _SCHEMA_VERSION_RE.match(schema_version) is None
+    ):
         return False
     if type(token_type) is not str or token_type not in _TOKEN_TYPES:
         return False
@@ -232,7 +236,7 @@ def validate_token(token: dict) -> None:
 
 
 def validate_tokens(tokens: list[dict]) -> list[str]:
-    """Validate a list of tokens.  Returns list of error messages (empty = all valid)."""
+    """Validate a list of tokens and return error messages (empty = all valid)."""
     errors: list[str] = []
     use_fast_path = _is_canonical_schema()
     validator: Any | None = None
@@ -241,8 +245,7 @@ def validate_tokens(tokens: list[dict]) -> list[str]:
             continue
         if validator is None:
             validator = _get_validator(Path(_SCHEMA_PATH).resolve())
-        try:
-            validator.validate(tok)
-        except jsonschema.ValidationError as e:
-            errors.append(f"Token {i}: {e.message}")
+        err = next(validator.iter_errors(tok), None)
+        if err is not None:
+            errors.append(f"Token {i}: {err.message}")
     return errors

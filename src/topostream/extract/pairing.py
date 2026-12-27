@@ -38,6 +38,7 @@ _SPARSE_PAIRING_MIN_ENTRIES = 50_000
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def pair_vortices(
     vortices: list[dict],
     antivortices: list[dict],
@@ -109,10 +110,7 @@ def pair_vortices(
     )
 
     # ----- steps 1–3: solve min-cost bipartite matching (SPEC_ALGORITHMS §2) -----
-    use_sparse = (
-        n_v * n_a >= _SPARSE_PAIRING_MIN_ENTRIES
-        and 0.0 <= r_max < L / 2.0
-    )
+    use_sparse = n_v * n_a >= _SPARSE_PAIRING_MIN_ENTRIES and 0.0 <= r_max < L / 2.0
     if use_sparse:
         try:
             matched_edges = _pair_vortices_sparse(vx, vy, ax, ay, L, r_max)
@@ -163,7 +161,11 @@ def pair_vortices(
     logger.debug(
         "pair_vortices: %d vortices, %d antivortices → %d pairs "
         "(f_paired=%.3f, r_max=%.2f).",
-        n_v, n_a, len(pairs), f_paired, r_max,
+        n_v,
+        n_a,
+        len(pairs),
+        f_paired,
+        r_max,
     )
 
     return {
@@ -175,13 +177,17 @@ def pair_vortices(
 
 
 def minimum_image_distance(
-    px: float, py: float, qx: float, qy: float, L: int,
+    px: float,
+    py: float,
+    qx: float,
+    qy: float,
+    L: int,
 ) -> float:
     """Minimum-image pair separation on an L×L PBC lattice (SPEC_FORMULAE §5).
 
-        r_x = min(|px − qx|, L − |px − qx|)
-        r_y = min(|py − qy|, L − |py − qy|)
-        r   = sqrt(r_x² + r_y²)
+    r_x = min(|px − qx|, L − |px − qx|)
+    r_y = min(|py − qy|, L − |py − qy|)
+    r   = sqrt(r_x² + r_y²)
     """
     dx = abs(px - qx)
     dy = abs(py - qy)
@@ -207,16 +213,20 @@ def extract_and_pair_tokens(
     vortices = [t for t in vortex_tokens if t["vortex"]["charge"] == +1]
     antivortices = [t for t in vortex_tokens if t["vortex"]["charge"] == -1]
     pair_result = pair_vortices(
-        vortices, antivortices, lattice_L, r_max=r_max, provenance=provenance,
+        vortices,
+        antivortices,
+        lattice_L,
+        r_max=r_max,
+        provenance=provenance,
     )
     all_tokens = vortex_tokens + pair_result["pairs"]
-    for i, tok in enumerate(all_tokens):
-        try:
+    try:
+        for _i, tok in enumerate(all_tokens):
             validate_token(tok)
-        except Exception as e:
-            if on_validation_error is not None:
-                on_validation_error(i, tok, e)
-            raise
+    except Exception as e:
+        if on_validation_error is not None:
+            on_validation_error(_i, tok, e)
+        raise
     return vortex_tokens, pair_result, all_tokens
 
 
@@ -247,7 +257,7 @@ def _pair_vortices_dense(
     row_ind, col_ind = linear_sum_assignment(cost_masked)
 
     matched: list[tuple[int, int, float]] = []
-    for i, j in zip(row_ind, col_ind):
+    for i, j in zip(row_ind, col_ind, strict=True):
         if cost_masked[i, j] >= _INF_COST:
             # Assigned but penalised → treat as unmatched (SPEC_ALGORITHMS §2.4)
             continue
@@ -317,7 +327,7 @@ def _pair_vortices_sparse(
                 L,
             ),
         )
-        for i, j in zip(row_ind, col_ind)
+        for i, j in zip(row_ind, col_ind, strict=True)
     ]
 
 

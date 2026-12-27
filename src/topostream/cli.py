@@ -28,6 +28,7 @@ from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import numpy as np
 
 from topostream.io.json_utils import json_default
@@ -38,6 +39,7 @@ logger = logging.getLogger("topostream.cli")
 # ===================================================================
 # Config loader
 # ===================================================================
+
 
 def _load_config(path: str | Path) -> dict[str, Any]:
     """Load YAML config file.  Requires PyYAML (declared in pyproject.toml)."""
@@ -55,9 +57,13 @@ def _load_config(path: str | Path) -> dict[str, Any]:
 
 def _make_T_list(t_range: dict) -> list[float]:
     """Build monotone temperature list from config range dict."""
-    return list(np.linspace(
-        t_range["start"], t_range["stop"], t_range["n_points"],
-    ))
+    return list(
+        np.linspace(
+            t_range["start"],
+            t_range["stop"],
+            t_range["n_points"],
+        )
+    )
 
 
 def _parse_r_max(policy: str, L: int) -> float:
@@ -73,9 +79,14 @@ def _parse_r_max(policy: str, L: int) -> float:
 # Provenance factory
 # ===================================================================
 
+
 def _make_provenance(
-    model: str, L: int, T: float, seed: int,
-    sweep_index: int, config: dict | None = None,
+    model: str,
+    L: int,
+    T: float,
+    seed: int,
+    sweep_index: int,
+    config: dict | None = None,
 ) -> dict:
     prov: dict[str, Any] = {
         "model": model,
@@ -96,6 +107,7 @@ def _make_provenance(
 # Single-sweep pipeline
 # ===================================================================
 
+
 def _run_single_sweep(
     model: str,
     L: int,
@@ -111,23 +123,33 @@ def _run_single_sweep(
 ) -> list[dict]:
     """Run simulation → extraction → pairing → emit tokens for one (L,T,seed)."""
     from topostream.extract.pairing import extract_and_pair_tokens
-    from topostream.metrics.clock import compute_psi6, compute_clock6_order
+    from topostream.metrics.clock import compute_clock6_order, compute_psi6
 
     logger.info("sweep: model=%s L=%d T=%.4f seed=%d", model, L, T, seed)
 
     # 1. Simulate — dispatch on model
     if model == "XY":
         from topostream.simulate.xy_numba import run_xy
+
         result = run_xy(
-            L=L, T=T, J=1.0,
-            N_equil=N_equil, N_meas=N_meas, N_thin=N_thin,
+            L=L,
+            T=T,
+            J=1.0,
+            N_equil=N_equil,
+            N_meas=N_meas,
+            N_thin=N_thin,
             seed=seed,
         )
     elif model == "clock6":
         from topostream.simulate.clock6_numba import run_clock6
+
         result = run_clock6(
-            L=L, T=T, J=1.0,
-            N_equil=N_equil, N_meas=N_meas, N_thin=N_thin,
+            L=L,
+            T=T,
+            J=1.0,
+            N_equil=N_equil,
+            N_meas=N_meas,
+            N_thin=N_thin,
             seed=seed,
         )
     else:
@@ -144,12 +166,14 @@ def _run_single_sweep(
     def _on_validation_error(i: int, tok: dict, e: Exception) -> None:
         logger.error("Schema validation FAILED on token %d: %s", i, e)
         logger.error("Token: %s", json.dumps(tok, indent=2, default=str))
-        raise SystemExit(
-            f"FATAL: token {i} failed schema validation: {e}"
-        ) from e
+        raise SystemExit(f"FATAL: token {i} failed schema validation: {e}") from e
 
     vortex_tokens, pair_result, all_tokens = extract_and_pair_tokens(
-        cfg, prov, L=L, r_max=r_max, on_validation_error=_on_validation_error,
+        cfg,
+        prov,
+        L=L,
+        r_max=r_max,
+        on_validation_error=_on_validation_error,
     )
 
     # 6. Write tokens to JSONL
@@ -179,12 +203,17 @@ def _run_single_sweep(
         primary_order_value = psi6_val
 
     summary = {
-        "model": model, "L": L, "T": T, "seed": seed,
+        "model": model,
+        "L": L,
+        "T": T,
+        "seed": seed,
         "n_vortices": len(vortex_tokens),
         "n_pairs": len(pair_result["pairs"]),
-        "rho": rho, "f_paired": f_paired,
-        "upsilon": upsilon, "upsilon_err": upsilon_err,
-        "psi6_mag": psi6_val,           # diagnostic for all models
+        "rho": rho,
+        "f_paired": f_paired,
+        "upsilon": upsilon,
+        "upsilon_err": upsilon_err,
+        "psi6_mag": psi6_val,  # diagnostic for all models
         "primary_order_name": primary_order_name,
         "primary_order_value": primary_order_value,
         "r_max_used": r_max,
@@ -200,8 +229,11 @@ def _run_single_sweep(
 
     logger.info(
         "  → %d vortex tokens, %d pair tokens, Υ=%.4f, %s=%.4f",
-        len(vortex_tokens), len(pair_result["pairs"]), upsilon,
-        primary_order_name, primary_order_value,
+        len(vortex_tokens),
+        len(pair_result["pairs"]),
+        upsilon,
+        primary_order_name,
+        primary_order_value,
     )
 
     return all_tokens
@@ -219,9 +251,7 @@ def _positive_int(value: str) -> int:
     try:
         ivalue = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"invalid integer value: {value!r}"
-        ) from exc
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value!r}") from exc
     if ivalue < 1:
         raise argparse.ArgumentTypeError(
             f"must be a positive integer (>= 1), got {ivalue}"
@@ -249,9 +279,7 @@ def _resolve_workers(
         raw = os.cpu_count() or 1
 
     if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
-        raise ValueError(
-            f"workers must be a positive integer (>= 1), got {raw!r}"
-        )
+        raise ValueError(f"workers must be a positive integer (>= 1), got {raw!r}")
 
     return min(raw, max(1, total_runs))
 
@@ -344,8 +372,19 @@ def _prewarm_numba_kernels(models: Iterable[str]) -> None:
         energies_out = np.empty(1, dtype=np.float64)
         energy = _total_energy(cos_t, sin_t, L, 1.0)
         _run_xy_sweeps(
-            theta, cos_t, sin_t, order, L, 1.0, 1.0, rng_state,
-            _STEP_SIZE, 1, True, energy, energies_out,
+            theta,
+            cos_t,
+            sin_t,
+            order,
+            L,
+            1.0,
+            1.0,
+            rng_state,
+            _STEP_SIZE,
+            1,
+            True,
+            energy,
+            energies_out,
         )
 
     if warm_clock6:
@@ -359,7 +398,15 @@ def _prewarm_numba_kernels(models: Iterable[str]) -> None:
         state = _angles_to_states(theta, CLOCK6_ALLOWED_ANGLES)
         energy = _total_energy_int(state, L, 1.0)
         _metropolis_sweep_clock6_int(
-            state, L, 1.0, 1.0, rng_state, _STEP_SIZE, order, True, energy,
+            state,
+            L,
+            1.0,
+            1.0,
+            rng_state,
+            _STEP_SIZE,
+            order,
+            True,
+            energy,
         )
 
     _helicity_single_numba(theta, 1.0, 1.0)
@@ -379,6 +426,7 @@ def _terminate_executor(executor: ProcessPoolExecutor) -> None:
 # ===================================================================
 # Sub-commands
 # ===================================================================
+
 
 def cmd_reproduce(args: argparse.Namespace) -> None:
     """Full reproduce run over L/T grid."""
@@ -412,10 +460,17 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
     if workers == 1:
         for sweep_idx, model, L, r_max, seed, T in jobs:
             tokens = _run_single_sweep(
-                model=model, L=L, T=T, seed=seed,
-                N_equil=N_equil, N_meas=N_meas, N_thin=N_thin,
-                r_max=r_max, output_dir=output_dir,
-                sweep_index=sweep_idx, config=config,
+                model=model,
+                L=L,
+                T=T,
+                seed=seed,
+                N_equil=N_equil,
+                N_meas=N_meas,
+                N_thin=N_thin,
+                r_max=r_max,
+                output_dir=output_dir,
+                sweep_index=sweep_idx,
+                config=config,
             )
             sweep_results[sweep_idx] = (
                 _extract_sweep_state(tokens, L),
@@ -425,9 +480,7 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
         _prewarm_numba_kernels(models)
         mp_ctx = multiprocessing.get_context("spawn")
         executor = ProcessPoolExecutor(max_workers=workers, mp_context=mp_ctx)
-        future_to_job: dict[
-            Future[tuple[int, dict[str, Any], int]], _SweepJob
-        ] = {}
+        future_to_job: dict[Future[tuple[int, dict[str, Any], int]], _SweepJob] = {}
         failed = False
         try:
             for job in jobs:
@@ -452,7 +505,12 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
                     logger.error(
                         "Sweep failed for model=%s L=%d T=%.4f seed=%d "
                         "(sweep_index=%d): %s",
-                        model, L, T, seed, sweep_idx, exc,
+                        model,
+                        L,
+                        T,
+                        seed,
+                        sweep_idx,
+                        exc,
                     )
                     for pending in future_to_job:
                         pending.cancel()
@@ -482,10 +540,17 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
         prev_key = f"{model}_{L}_{seed}"
         if prev_key in prev_state:
             deltas = _make_sweep_deltas(
-                prev_state[prev_key], current_state,
-                T_from=prev_state[prev_key]["T"], T_to=T,
+                prev_state[prev_key],
+                current_state,
+                T_from=prev_state[prev_key]["T"],
+                T_to=T,
                 provenance=_make_provenance(
-                    model, L, T, seed, sweep_idx, config,
+                    model,
+                    L,
+                    T,
+                    seed,
+                    sweep_idx,
+                    config,
                 ),
             )
             total_tokens += len(deltas)
@@ -505,6 +570,7 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
 
     # --- Run multi-seed aggregation ---
     from topostream.aggregate.confidence import aggregate_results_dir
+
     agg_results = aggregate_results_dir(output_dir)
     logger.info(
         "aggregation complete: %d condition groups processed.",
@@ -518,16 +584,33 @@ def cmd_sweep(args: argparse.Namespace) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     r_max = args.L / 4.0
     _run_single_sweep(
-        model=args.model, L=args.L, T=args.T, seed=args.seed,
-        N_equil=args.N_equil, N_meas=args.N_meas, N_thin=args.N_thin,
-        r_max=r_max, output_dir=output_dir,
+        model=args.model,
+        L=args.L,
+        T=args.T,
+        seed=args.seed,
+        N_equil=args.N_equil,
+        N_meas=args.N_meas,
+        N_thin=args.N_thin,
+        r_max=r_max,
+        output_dir=output_dir,
     )
+
+
+def _check_token_validation_error(
+    tok: dict[str, Any],
+) -> jsonschema.ValidationError | None:
+    """Return the ValidationError if *tok* fails schema validation, else None."""
+    from topostream.io.schema_validate import validate_token
+
+    try:
+        validate_token(tok)
+    except jsonschema.ValidationError as exc:
+        return exc
+    return None
 
 
 def cmd_validate(args: argparse.Namespace) -> None:
     """Validate all JSONL tokens in results dir against schema."""
-    from topostream.io.schema_validate import validate_token
-
     results_dir = Path(args.results_dir)
     if not results_dir.exists():
         logger.error("Results directory does not exist: %s", results_dir)
@@ -548,23 +631,28 @@ def cmd_validate(args: argparse.Namespace) -> None:
                     continue
                 tok = json.loads(line)
                 total += 1
-                try:
-                    validate_token(tok)
-                except Exception as e:
+                err = _check_token_validation_error(tok)
+                if err is not None:
                     errors += 1
                     logger.error(
-                        "FAIL: %s line %d: %s", jf.name, line_num, e,
+                        "FAIL: %s line %d: %s",
+                        jf.name,
+                        line_num,
+                        err,
                     )
                     if errors == 1:
-                        logger.error("First failing token: %s",
-                                     json.dumps(tok, indent=2, default=str))
+                        logger.error(
+                            "First failing token: %s",
+                            json.dumps(tok, indent=2, default=str),
+                        )
 
     if errors:
         logger.error("%d / %d tokens FAILED validation.", errors, total)
         raise SystemExit(1)
 
-    logger.info("validate: %d tokens from %d files — ALL PASSED.",
-                total, len(jsonl_files))
+    logger.info(
+        "validate: %d tokens from %d files — ALL PASSED.", total, len(jsonl_files)
+    )
 
 
 def _save_temperature_plot(
@@ -616,6 +704,7 @@ def cmd_plot(args: argparse.Namespace) -> None:
 
     try:
         import matplotlib
+
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError as exc:  # pragma: no cover
@@ -627,34 +716,44 @@ def cmd_plot(args: argparse.Namespace) -> None:
 
     # Group by (model, L)
     from collections import defaultdict
+
     grouped: dict[tuple[str, int], list[dict]] = defaultdict(list)
     for s in summaries:
         grouped[(s["model"], s["L"])].append(s)
 
     _save_temperature_plot(
-        plt, grouped, output_dir / "helicity_vs_T.png",
+        plt,
+        grouped,
+        output_dir / "helicity_vs_T.png",
         ylabel="Υ(L,T)",
         title="Helicity modulus vs Temperature",
         y_fn=lambda d: d["upsilon"],
         vline=(0.893, "T_BKT ≈ 0.893"),
     )
     _save_temperature_plot(
-        plt, grouped, output_dir / "vortex_density_vs_T.png",
+        plt,
+        grouped,
+        output_dir / "vortex_density_vs_T.png",
         ylabel="ρ(T)",
         title="Vortex density vs Temperature",
         y_fn=lambda d: d["rho"],
     )
     _save_temperature_plot(
-        plt, grouped, output_dir / "order_parameter_vs_T.png",
+        plt,
+        grouped,
+        output_dir / "order_parameter_vs_T.png",
         ylabel="primary order parameter",
         title="Order parameter vs Temperature (model-aware)",
         y_fn=lambda d: d.get("primary_order_value", d.get("psi6_mag", 0)),
         label_fn=lambda model, L, data: (
-            f"{model} L={L} ({data[0].get('primary_order_name', 'psi6_mag') if data else 'psi6_mag'})"
+            f"{model} L={L} ("
+            f"{data[0].get('primary_order_name', 'psi6_mag') if data else 'psi6_mag'})"
         ),
     )
     _save_temperature_plot(
-        plt, grouped, output_dir / "psi6_vs_T_diagnostic.png",
+        plt,
+        grouped,
+        output_dir / "psi6_vs_T_diagnostic.png",
         ylabel="|ψ₆|(T)",
         title="|ψ₆| vs Temperature — DIAGNOSTIC (not primary for clock6)",
         y_fn=lambda d: d.get("psi6_mag", 0),
@@ -683,7 +782,9 @@ def cmd_aggregate(args: argparse.Namespace) -> None:
         model, L, T = key
         logger.info(
             "  %s L=%d T=%.4f: stability=%.3f, %d consensus clusters, %d seeds",
-            model, L, T,
+            model,
+            L,
+            T,
             summary["global_detection_stability"],
             summary["n_consensus_clusters"],
             summary["N_seeds"],
@@ -696,12 +797,15 @@ def cmd_aggregate(args: argparse.Namespace) -> None:
 # sweep_delta helpers
 # ===================================================================
 
+
 def _extract_sweep_state(tokens: list[dict], L: int) -> dict:
     """Extract summary state from tokens for sweep_delta computation."""
-    n_v = sum(1 for t in tokens if t["token_type"] == "vortex"
-              and t["vortex"]["charge"] == +1)
-    n_a = sum(1 for t in tokens if t["token_type"] == "vortex"
-              and t["vortex"]["charge"] == -1)
+    n_v = sum(
+        1 for t in tokens if t["token_type"] == "vortex" and t["vortex"]["charge"] == +1
+    )
+    n_a = sum(
+        1 for t in tokens if t["token_type"] == "vortex" and t["vortex"]["charge"] == -1
+    )
     n_pairs = sum(1 for t in tokens if t["token_type"] == "pair")
     total_defects = n_v + n_a
     rho = total_defects / (L * L) if L > 0 else 0.0
@@ -715,8 +819,10 @@ def _extract_sweep_state(tokens: list[dict], L: int) -> dict:
 
 
 def _make_sweep_deltas(
-    prev: dict, curr: dict,
-    T_from: float, T_to: float,
+    prev: dict,
+    curr: dict,
+    T_from: float,
+    T_to: float,
     provenance: dict,
 ) -> list[dict]:
     """Generate sweep_delta tokens between consecutive temperature snapshots."""
@@ -751,6 +857,7 @@ def _make_sweep_deltas(
 # Argument parser
 # ===================================================================
 
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="topostream",
@@ -783,8 +890,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # validate
     p_val = sub.add_parser("validate", help="Validate output tokens")
-    p_val.add_argument("--results-dir", required=True,
-                       help="Directory containing .jsonl token files")
+    p_val.add_argument(
+        "--results-dir", required=True, help="Directory containing .jsonl token files"
+    )
 
     # plot
     p_plt = sub.add_parser("plot", help="Generate metric plots")
@@ -793,10 +901,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # aggregate
     p_agg = sub.add_parser("aggregate", help="Run multi-seed aggregation")
-    p_agg.add_argument("--results-dir", required=True,
-                       help="Directory containing per-seed .jsonl token files")
-    p_agg.add_argument("--match-tolerance", type=float, default=1.0,
-                       help="Match tolerance in plaquette units (default: 1.0)")
+    p_agg.add_argument(
+        "--results-dir",
+        required=True,
+        help="Directory containing per-seed .jsonl token files",
+    )
+    p_agg.add_argument(
+        "--match-tolerance",
+        type=float,
+        default=1.0,
+        help="Match tolerance in plaquette units (default: 1.0)",
+    )
 
     return parser
 
@@ -804,6 +919,7 @@ def _build_parser() -> argparse.ArgumentParser:
 # ===================================================================
 # Main
 # ===================================================================
+
 
 def main() -> None:
     logging.basicConfig(

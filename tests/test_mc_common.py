@@ -61,10 +61,10 @@ from topostream.simulate.xy_numba import (
     run_xy,
 )
 
-
 # ---------------------------------------------------------------------------
 # 1. Normative angle wrapping
 # ---------------------------------------------------------------------------
+
 
 class TestWrap:
     def test_wrap_is_jitted(self):
@@ -90,6 +90,7 @@ class TestWrap:
 # ---------------------------------------------------------------------------
 # 2. Shared Xorshift64 PRNG helpers
 # ---------------------------------------------------------------------------
+
 
 class TestXorshiftPRNG:
     def test_prng_helpers_are_jitted(self):
@@ -143,11 +144,14 @@ class TestXorshiftPRNG:
 # 3. Thermalization check
 # ---------------------------------------------------------------------------
 
+
 class TestCheckThermalization:
     def test_short_trace_warns(self, caplog: pytest.LogCaptureFixture):
         with caplog.at_level(logging.WARNING, logger="topostream.simulate._mc_common"):
             _check_thermalization([-1.0, -1.0, -1.0])
-        assert any("Too few measurement sweeps" in rec.message for rec in caplog.records)
+        assert any(
+            "Too few measurement sweeps" in rec.message for rec in caplog.records
+        )
 
     def test_zero_late_energy_warns(self, caplog: pytest.LogCaptureFixture):
         trace = [0.0] * 20
@@ -165,12 +169,15 @@ class TestCheckThermalization:
         trace = [-1.0] * 20 + [-1.5] * 20
         with caplog.at_level(logging.WARNING, logger="topostream.simulate._mc_common"):
             _check_thermalization(trace)
-        assert any("Thermalization check FAILED" in rec.message for rec in caplog.records)
+        assert any(
+            "Thermalization check FAILED" in rec.message for rec in caplog.records
+        )
 
 
 # ---------------------------------------------------------------------------
 # 4. Shared constants & import isolation
 # ---------------------------------------------------------------------------
+
 
 class TestSharedClockAngles:
     def test_clock6_aliases_metrics_constant(self):
@@ -183,7 +190,8 @@ class TestSharedClockAngles:
             "import sys; "
             "import topostream.metrics.clock as c; "
             "assert 'numba' not in sys.modules, 'numba imported by metrics.clock'; "
-            "assert 'topostream.simulate' not in sys.modules, 'simulate imported by metrics.clock'; "
+            "assert 'topostream.simulate' not in sys.modules, "
+            "'simulate imported by metrics.clock'; "
             "assert len(c.CLOCK6_ALLOWED_ANGLES) == 6"
         )
         proc = subprocess.run(
@@ -199,6 +207,7 @@ class TestSharedClockAngles:
 # 5. Sweep core & bit-for-bit equivalence of XY and Clock6 simulators
 # ---------------------------------------------------------------------------
 
+
 class TestSweepCoreAndEquivalence:
     def test_metropolis_sweep_core_is_jitted(self):
         assert isinstance(_metropolis_sweep_core, numba.core.registry.CPUDispatcher)
@@ -207,7 +216,9 @@ class TestSweepCoreAndEquivalence:
         assert isinstance(_angle_to_state, numba.core.registry.CPUDispatcher)
         assert isinstance(_angles_to_states, numba.core.registry.CPUDispatcher)
         assert isinstance(_total_energy_int, numba.core.registry.CPUDispatcher)
-        assert isinstance(_metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher)
+        assert isinstance(
+            _metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher
+        )
 
     def test_xy_wrapper_matches_core_bit_for_bit(self):
         L, T, J, seed = 8, 0.9, 1.0, 42
@@ -218,9 +229,7 @@ class TestSweepCoreAndEquivalence:
 
         for _ in range(10):
             e_wrap = _metropolis_sweep(theta_wrap, L, T, J, rng_wrap, _STEP_SIZE)
-            e_core = _metropolis_sweep_core(
-                theta_core, L, T, J, rng_core, _STEP_SIZE
-            )
+            e_core = _metropolis_sweep_core(theta_core, L, T, J, rng_core, _STEP_SIZE)
             assert e_wrap == e_core
             np.testing.assert_array_equal(theta_wrap, theta_core)
             np.testing.assert_array_equal(rng_wrap, rng_core)
@@ -229,7 +238,9 @@ class TestSweepCoreAndEquivalence:
     @pytest.mark.parametrize("T", [0.6, 1.2])
     def test_run_xy_bit_for_bit_matches_direct_wrapper_loop(self, seed: int, T: float):
         L, J, N_equil, N_meas, N_thin = 8, 1.0, 15, 40, 10
-        res = run_xy(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
+        res = run_xy(
+            L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
+        )
 
         # Reproduce via explicit _metropolis_sweep calls
         theta = init_config(L, seed)
@@ -245,7 +256,7 @@ class TestSweepCoreAndEquivalence:
                 expected_configs.append(theta.copy())
 
         assert len(res["configs"]) == len(expected_configs)
-        for c_got, c_exp in zip(res["configs"], expected_configs):
+        for c_got, c_exp in zip(res["configs"], expected_configs, strict=True):
             np.testing.assert_allclose(c_got, c_exp, atol=1e-12, rtol=0.0)
         np.testing.assert_allclose(
             res["energy_per_spin"], expected_energy, atol=1e-12, rtol=0.0
@@ -253,9 +264,11 @@ class TestSweepCoreAndEquivalence:
         assert res["provenance"]["model"] == "XY"
         assert res["provenance"]["schema_version"] == "1.1.0"
 
-        # Repeated run must be bit-for-bit identical including configs, energies, and helicity
-        res2 = run_xy(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
-        for c1, c2 in zip(res["configs"], res2["configs"]):
+        # Repeated run must be bit-for-bit identical (configs, energies, helicity)
+        res2 = run_xy(
+            L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
+        )
+        for c1, c2 in zip(res["configs"], res2["configs"], strict=True):
             np.testing.assert_array_equal(c1, c2)
         np.testing.assert_array_equal(res["energy_per_spin"], res2["energy_per_spin"])
         assert res["helicity"] == res2["helicity"]
@@ -263,25 +276,33 @@ class TestSweepCoreAndEquivalence:
 
     @pytest.mark.parametrize("seed", [42, 43])
     @pytest.mark.parametrize("T", [0.6, 1.2])
-    def test_run_clock6_bit_for_bit_matches_direct_wrapper_loop(self, seed: int, T: float):
+    def test_run_clock6_bit_for_bit_matches_direct_wrapper_loop(
+        self, seed: int, T: float
+    ):
         L, J, N_equil, N_meas, N_thin = 8, 1.0, 15, 40, 10
-        res = run_clock6(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
+        res = run_clock6(
+            L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
+        )
 
         # Reproduce via explicit _metropolis_sweep_clock6 calls
         theta = init_config_clock6(L, seed)
         rng_state = _make_rng_state(seed)
         for _ in range(N_equil):
-            _metropolis_sweep_clock6(theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES)
+            _metropolis_sweep_clock6(
+                theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES
+            )
         expected_configs: list[np.ndarray] = []
         expected_energy: list[float] = []
         for idx in range(N_meas):
-            e = _metropolis_sweep_clock6(theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES)
+            e = _metropolis_sweep_clock6(
+                theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES
+            )
             expected_energy.append(e)
             if idx % N_thin == 0:
                 expected_configs.append(theta.copy())
 
         assert len(res["configs"]) == len(expected_configs)
-        for c_got, c_exp in zip(res["configs"], expected_configs):
+        for c_got, c_exp in zip(res["configs"], expected_configs, strict=True):
             np.testing.assert_array_equal(c_got, c_exp)
         np.testing.assert_allclose(
             res["energy_per_spin"], expected_energy, atol=1e-12, rtol=0.0
@@ -289,9 +310,11 @@ class TestSweepCoreAndEquivalence:
         assert res["provenance"]["model"] == "clock6"
         assert res["provenance"]["schema_version"] == "1.1.0"
 
-        # Repeated run must be bit-for-bit identical including configs, energies, and helicity
-        res2 = run_clock6(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
-        for c1, c2 in zip(res["configs"], res2["configs"]):
+        # Repeated run must be bit-for-bit identical (configs, energies, helicity)
+        res2 = run_clock6(
+            L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
+        )
+        for c1, c2 in zip(res["configs"], res2["configs"], strict=True):
             np.testing.assert_array_equal(c1, c2)
         np.testing.assert_array_equal(res["energy_per_spin"], res2["energy_per_spin"])
         assert res["helicity"] == res2["helicity"]
@@ -340,11 +363,13 @@ class TestSweepCoreAndEquivalence:
 # 6. Numba disk caching (cache=True) & read-only cache fallback
 # ---------------------------------------------------------------------------
 
+
 class TestNumbaDiskCache:
     """Verify all 14 @numba.njit kernels enable disk caching and serialize cleanly."""
 
     def test_all_14_kernels_enable_disk_cache(self):
         from numba.core.caching import FunctionCache
+
         from topostream.metrics.helicity import _helicity_single_numba
 
         kernels = [
@@ -379,14 +404,23 @@ class TestNumbaDiskCache:
         env["NUMBA_CACHE_DIR"] = str(cache_dir)
 
         probe = (
-            "from topostream.simulate.xy_numba import run_xy, metropolis_sweep, init_config, _metropolis_sweep\n"
-            "from topostream.simulate.clock6_numba import run_clock6, metropolis_sweep_clock6, init_config_clock6, _metropolis_sweep_clock6\n"
+            "from topostream.simulate.xy_numba import (\n"
+            "    run_xy, metropolis_sweep, init_config, _metropolis_sweep,\n"
+            ")\n"
+            "from topostream.simulate.clock6_numba import (\n"
+            "    run_clock6, metropolis_sweep_clock6,\n"
+            "    init_config_clock6, _metropolis_sweep_clock6,\n"
+            ")\n"
             "from topostream.simulate import _mc_common\n"
             "from topostream.metrics import helicity\n"
             "r_xy = run_xy(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
-            "r_c6 = run_clock6(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
+            "r_c6 = run_clock6(\n"
+            "    L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42\n"
+            ")\n"
             "_, e_xy = metropolis_sweep(init_config(8, 42), 0.9, 1.0, 42)\n"
-            "_, e_c6 = metropolis_sweep_clock6(init_config_clock6(8, 42), 0.9, 1.0, 42)\n"
+            "_, e_c6 = metropolis_sweep_clock6(\n"
+            "    init_config_clock6(8, 42), 0.9, 1.0, 42\n"
+            ")\n"
             "hits = sum(sum(fn.stats.cache_hits.values()) for fn in (\n"
             "    _mc_common._run_xy_sweeps, _mc_common._total_energy,\n"
             "    _mc_common._angles_to_states, _mc_common._total_energy_int,\n"
@@ -401,10 +435,14 @@ class TestNumbaDiskCache:
             "))\n"
             "print(f\"{r_xy['helicity']!r}|{r_c6['helicity']!r}|{e_xy!r}|{e_c6!r}|{hits}|{misses}\")\n"
         )
-        cold = subprocess.check_output([sys.executable, "-c", probe], env=env, text=True).strip()
-        warm = subprocess.check_output([sys.executable, "-c", probe], env=env, text=True).strip()
+        cold = subprocess.check_output(
+            [sys.executable, "-c", probe], env=env, text=True
+        ).strip()
+        warm = subprocess.check_output(
+            [sys.executable, "-c", probe], env=env, text=True
+        ).strip()
 
-        c_xy, c_c6, c_exy, c_ec6, c_hits, c_misses = cold.split("|")
+        c_xy, c_c6, c_exy, c_ec6, c_hits, _c_misses = cold.split("|")
         w_xy, w_c6, w_exy, w_ec6, w_hits, w_misses = warm.split("|")
 
         assert c_xy == w_xy
@@ -428,8 +466,12 @@ class TestNumbaDiskCache:
             probe = (
                 "from topostream.simulate.xy_numba import run_xy\n"
                 "from topostream.simulate.clock6_numba import run_clock6\n"
-                "r_xy = run_xy(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
-                "r_c6 = run_clock6(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
+                "r_xy = run_xy(\n"
+                "    L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42\n"
+                ")\n"
+                "r_c6 = run_clock6(\n"
+                "    L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42\n"
+                ")\n"
                 "print(f\"{r_xy['helicity']!r}|{r_c6['helicity']!r}\")\n"
             )
             res = subprocess.run(
@@ -441,7 +483,9 @@ class TestNumbaDiskCache:
             assert res.returncode == 0, f"Read-only cache run failed: {res.stderr}"
             ro_xy, ro_c6 = res.stdout.strip().split("|")
             ref_xy = run_xy(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)
-            ref_c6 = run_clock6(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)
+            ref_c6 = run_clock6(
+                L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42
+            )
             assert ro_xy == repr(ref_xy["helicity"])
             assert ro_c6 == repr(ref_c6["helicity"])
         finally:
@@ -451,6 +495,7 @@ class TestNumbaDiskCache:
 # ---------------------------------------------------------------------------
 # 7. Metropolis energy sign, single-site transitions & incremental tracking
 # ---------------------------------------------------------------------------
+
 
 def _full_hamiltonian(theta: np.ndarray, J: float = 1.0) -> float:
     """Independent slow reference: H = -J sum_{right, down} cos(theta_i - theta_j)."""
@@ -479,7 +524,7 @@ def _find_seed_first_site(
     r1_range: tuple[float, float],
     r2_range: tuple[float, float],
 ) -> tuple[int, float, float]:
-    """Find a deterministic seed where `target_site` is visited first with given r1, r2."""
+    """Find a seed where `target_site` is visited first with given r1, r2."""
     for seed in range(1, 500_000):
         site0, r1, r2 = _first_site_rng_draws(L, seed)
         if (
@@ -495,16 +540,17 @@ class TestMetropolisEnergySignAndAcceptance:
     """Deterministic regression tests for dE = H_new - H_old across all 3 kernels."""
 
     def test_clock6_single_site_uphill_downhill_tie_and_wraparound(self):
-        """Verify uphill accept/reject, downhill accept, tie, and +/-pi wraparound on _metropolis_sweep_clock6_int."""
+        """Verify uphill/downhill/tie/wraparound on _metropolis_sweep_clock6_int."""
         L, J, T = 3, 1.0, 1.0
         order = np.empty(L * L, dtype=np.int64)
 
         # Site (1, 1) is index 4 on a 3x3 lattice.
         # Because Fisher-Yates visits each site once, site (1, 1) sees the exact
-        # initial neighbors when visited first and is never modified again in the sweep.
-        # r1 in [0.80, 0.95] -> dtheta_prop > pi/6 -> +1 clock step (s_old -> (s_old + 1) % 6).
-        # r1 in [0.05, 0.20] -> dtheta_prop < -pi/6 -> -1 clock step (s_old -> (s_old - 1) % 6).
-        # At J=T=1, 4 aligned neighbors (0) and s_old=0 -> s_new=1 has dE = +2.0, exp(-2) ≈ 0.1353.
+        # initial neighbors when visited first and is never modified again.
+        # r1 in [0.80, 0.95] -> dtheta_prop > pi/6 -> +1 step ((s_old + 1) % 6).
+        # r1 in [0.05, 0.20] -> dtheta_prop < -pi/6 -> -1 step ((s_old - 1) % 6).
+        # At J=T=1, 4 aligned neighbors (0) and s_old=0 -> s_new=1 has
+        # dE = +2.0, exp(-2) ≈ 0.1353.
         seed_up_acc, _, _ = _find_seed_first_site(L, 4, (0.80, 0.95), (0.01, 0.10))
         seed_up_rej, _, _ = _find_seed_first_site(L, 4, (0.80, 0.95), (0.40, 0.60))
         seed_down, _, _ = _find_seed_first_site(L, 4, (0.05, 0.20), (0.80, 0.99))
@@ -527,7 +573,7 @@ class TestMetropolisEnergySignAndAcceptance:
         assert int(st[1, 1]) == 0
         assert abs(en - _total_energy_int(st, L, J)) < 1e-12
 
-        # 3) Downhill accept (s_old=1 -> s_new=0, dE = -2.0; must accept even though r2 > 0.8)
+        # 3) Downhill accept (s_old=1 -> s_new=0, dE = -2.0; accept even if r2 > 0.8)
         st = np.zeros((L, L), dtype=np.int8)
         st[1, 1] = 1
         en = _total_energy_int(st, L, J)
@@ -537,7 +583,7 @@ class TestMetropolisEnergySignAndAcceptance:
         assert int(st[1, 1]) == 0
         assert abs(en - _total_energy_int(st, L, J)) < 1e-12
 
-        # 4) Tie (dE = 0.0): two neighbors at 0 and two at pi (state 3) -> zero net field
+        # 4) Tie (dE = 0.0): two neighbors at 0 and two at pi (state 3) -> zero field
         st = np.zeros((L, L), dtype=np.int8)
         st[0, 1] = 0
         st[2, 1] = 0
@@ -551,7 +597,8 @@ class TestMetropolisEnergySignAndAcceptance:
         assert int(st[1, 1]) == 1
         assert abs(en - _total_energy_int(st, L, J)) < 1e-12
 
-        # 5) +/-pi wraparound: neighbors all at state 3 (pi), s_old=4 (-2pi/3) -> s_new=3 (pi) is downhill (dE=-2)
+        # 5) +/-pi wraparound: neighbors all at state 3 (pi),
+        # s_old=4 (-2pi/3) -> s_new=3 (pi) is downhill (dE=-2)
         st = np.full((L, L), 3, dtype=np.int8)
         st[1, 1] = 4
         en = _total_energy_int(st, L, J)
@@ -562,14 +609,15 @@ class TestMetropolisEnergySignAndAcceptance:
         assert abs(en - _total_energy_int(st, L, J)) < 1e-12
 
     def test_xy_single_site_uphill_downhill_tie_and_wraparound(self):
-        """Verify uphill accept/reject, downhill accept, tie, and +/-pi wraparound on both XY kernels."""
+        """Verify uphill/downhill/tie/+/-pi wraparound on both XY kernels."""
         L, J, T = 3, 1.0, 1.0
         order = np.empty(L * L, dtype=np.int64)
         energies_out = np.empty(1, dtype=np.float64)
 
         # r1 in [0.95, 1.0] -> dtheta_prop in [0.9 * pi/3, pi/3] ≈ [0.942, 1.047]
         # From 4 aligned neighbors at 0 and theta_old=0:
-        #   dE = 4 * (1 - cos(dtheta_prop)) in [1.65, 2.0], so exp(-dE/T) in [0.135, 0.192].
+        #   dE = 4 * (1 - cos(dtheta_prop)) in [1.65, 2.0],
+        #   so exp(-dE/T) in [0.135, 0.192].
         seed_up_acc, r1_acc, _ = _find_seed_first_site(L, 4, (0.95, 1.0), (0.01, 0.10))
         seed_up_rej, _, _ = _find_seed_first_site(L, 4, (0.95, 1.0), (0.40, 0.60))
         # Negative step for downhill from theta_old = +pi/3 toward 0
@@ -586,13 +634,26 @@ class TestMetropolisEnergySignAndAcceptance:
             sin_t = np.sin(t_fast)
             e0 = _total_energy(cos_t, sin_t, L, J)
             e1 = _run_xy_sweeps(
-                t_fast, cos_t, sin_t, order, L, T, J, _make_rng_state(seed),
-                _STEP_SIZE, 1, True, e0, energies_out,
+                t_fast,
+                cos_t,
+                sin_t,
+                order,
+                L,
+                T,
+                J,
+                _make_rng_state(seed),
+                _STEP_SIZE,
+                1,
+                True,
+                e0,
+                energies_out,
             )
             if check_full_lattice:
                 np.testing.assert_allclose(t_fast, t_core, atol=1e-12, rtol=0.0)
             else:
-                assert float(t_fast[1, 1]) == pytest.approx(float(t_core[1, 1]), abs=1e-12)
+                assert float(t_fast[1, 1]) == pytest.approx(
+                    float(t_core[1, 1]), abs=1e-12
+                )
             assert abs(e1 - _full_hamiltonian(t_fast, J=J)) < 1e-12
             assert abs(energies_out[0] - e1 / (L * L)) < 1e-12
             return float(t_core[1, 1]), float(t_fast[1, 1])
@@ -615,20 +676,23 @@ class TestMetropolisEnergySignAndAcceptance:
 
         # 4) Tie (dE == 0): two neighbors at 0, two at pi (zero net field).
         # Note: sin(pi) ≈ 1.22e-16 can cause +/-1e-16 tie-branching differences on
-        # subsequent RNG draws between trig formulations, so verify site (1, 1) and energy.
+        # subsequent RNG draws between trig formulations; verify (1, 1) and energy.
         t_tie = np.zeros((L, L), dtype=np.float64)
         t_tie[1, 0] = math.pi
         t_tie[1, 2] = math.pi
-        expected_tie = _wrap(_STEP_SIZE * (2.0 * _first_site_rng_draws(L, seed_up_rej)[1] - 1.0))
+        expected_tie = _wrap(
+            _STEP_SIZE * (2.0 * _first_site_rng_draws(L, seed_up_rej)[1] - 1.0)
+        )
         got_core, _ = run_both_xy(t_tie, seed_up_rej, check_full_lattice=False)
         assert got_core == pytest.approx(expected_tie, abs=1e-12)
 
-        # 5) +/-pi wraparound: neighbors all at pi, center at pi - 0.5, positive step crosses +pi -> (-pi, pi]
+        # 5) +/-pi wraparound: neighbors all at pi, center at pi - 0.5,
+        # positive step crosses +pi -> (-pi, pi]
         t_wrap = np.full((L, L), math.pi, dtype=np.float64)
         t_wrap[1, 1] = math.pi - 0.5
-        # Move by +dtheta ≈ +1.0 -> wraps to -(pi - 0.5) ≈ -2.64, which is closer to pi?
-        # Distance from pi: old is 0.5, new is |wrap((-pi + 0.5) - pi)| = 0.5 -> wait, choose 0.8 so
-        # new = wrap(pi - 0.8 + ~1.0) ≈ -pi + 0.2, distance to pi is 0.2 < 0.8 -> strictly downhill!
+        # Move by +dtheta ≈ +1.0 -> wraps to -(pi - 0.5) ≈ -2.64.
+        # Choose 0.8 so new = wrap(pi - 0.8 + ~1.0) ≈ -pi + 0.2;
+        # distance to pi is 0.2 < 0.8 -> strictly downhill!
         t_wrap[1, 1] = math.pi - 0.8
         expected_wrap = _wrap((math.pi - 0.8) + _STEP_SIZE * (2.0 * r1_acc - 1.0))
         assert expected_wrap < 0.0  # confirms branch-cut crossing from +pi to -pi side
@@ -636,8 +700,10 @@ class TestMetropolisEnergySignAndAcceptance:
         assert got_core == pytest.approx(expected_wrap, abs=1e-12)
 
     @pytest.mark.parametrize("J,T", [(1.0, 0.7), (1.0, 1.8), (1.5, 1.0)])
-    def test_full_sweep_replay_matches_independent_hamiltonian_reference(self, J: float, T: float):
-        """Faithful RNG-stream replay of all 3 kernels matches slow full-Hamiltonian reference."""
+    def test_full_sweep_replay_matches_independent_hamiltonian_reference(
+        self, J: float, T: float
+    ):
+        """RNG-stream replay of all 3 kernels matches slow full-Hamiltonian ref."""
         L = 4
         n_sites = L * L
 
@@ -680,15 +746,28 @@ class TestMetropolisEnergySignAndAcceptance:
         energies_out = np.empty(3, dtype=np.float64)
         e0 = _total_energy(cos_t, sin_t, L, J)
         e_fast_tot = _run_xy_sweeps(
-            theta_fast, cos_t, sin_t, order_buf, L, T, J, _make_rng_state(42),
-            _STEP_SIZE, 3, True, e0, energies_out,
+            theta_fast,
+            cos_t,
+            sin_t,
+            order_buf,
+            L,
+            T,
+            J,
+            _make_rng_state(42),
+            _STEP_SIZE,
+            3,
+            True,
+            e0,
+            energies_out,
         )
 
         np.testing.assert_allclose(theta_core, theta_ref, atol=1e-12, rtol=0.0)
         np.testing.assert_allclose(theta_fast, theta_ref, atol=1e-12, rtol=0.0)
         assert abs(e_core - _full_hamiltonian(theta_ref, J=J) / n_sites) < 1e-12
         assert abs(e_fast_tot - _full_hamiltonian(theta_ref, J=J)) < 1e-12
-        assert abs(energies_out[-1] - _full_hamiltonian(theta_ref, J=J) / n_sites) < 1e-12
+        assert (
+            abs(energies_out[-1] - _full_hamiltonian(theta_ref, J=J) / n_sites) < 1e-12
+        )
 
         # --- Discrete Clock6 ---
         # Verify single-site decisions against _full_hamiltonian across diverse
@@ -718,12 +797,23 @@ class TestMetropolisEnergySignAndAcceptance:
                     st = base.copy()
                     en_s = _total_energy_int(st, L3, J)
                     en_s = _metropolis_sweep_clock6_int(
-                        st, L3, T, J, _make_rng_state(seed_case), _STEP_SIZE, order3, True, en_s
+                        st,
+                        L3,
+                        T,
+                        J,
+                        _make_rng_state(seed_case),
+                        _STEP_SIZE,
+                        order3,
+                        True,
+                        en_s,
                     )
                     got_acc = int(st[1, 1]) == s_new
                     exp_acc = True if dH <= 1e-12 else (r2_case < math.exp(-dH / T))
                     assert got_acc == exp_acc
-                    assert abs(en_s - _full_hamiltonian(CLOCK6_ALLOWED_ANGLES[st], J=J)) < 1e-12
+                    assert (
+                        abs(en_s - _full_hamiltonian(CLOCK6_ALLOWED_ANGLES[st], J=J))
+                        < 1e-12
+                    )
 
         state_kern = rng_init.integers(0, 6, size=(L, L)).astype(np.int8)
         rng_c6 = _make_rng_state(42)
@@ -732,6 +822,7 @@ class TestMetropolisEnergySignAndAcceptance:
             en_c6 = _metropolis_sweep_clock6_int(
                 state_kern, L, T, J, rng_c6, _STEP_SIZE, order_buf, True, en_c6
             )
-            assert abs(en_c6 - _full_hamiltonian(CLOCK6_ALLOWED_ANGLES[state_kern], J=J)) < 1e-12
-
-
+            assert (
+                abs(en_c6 - _full_hamiltonian(CLOCK6_ALLOWED_ANGLES[state_kern], J=J))
+                < 1e-12
+            )

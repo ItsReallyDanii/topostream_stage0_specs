@@ -18,13 +18,14 @@ import math
 import numpy as np
 import pytest
 
-from topostream.extract.vortices import extract_vortices, _wrap
-from topostream.io.schema_validate import validate_token
 from tests.helpers import make_provenance, make_single_vortex_field
+from topostream.extract.vortices import _wrap, extract_vortices
+from topostream.io.schema_validate import validate_token
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
 # ---------------------------------------------------------------------------
+
 
 def _make_single_antivortex_field(L: int = 32) -> np.ndarray:
     """θ(x,y) = −arctan2(y − L/2, x − L/2)  — SPEC_VALIDATION §1.2."""
@@ -44,10 +45,10 @@ def _make_single_antivortex_field(L: int = 32) -> np.ndarray:
 #              and its strength must lie in [0.9, 1.1].
 # ---------------------------------------------------------------------------
 
-GATE_RADIUS: float = 4.0       # search radius for central defect (lattice units)
-GATE_POS_TOL: float = 1.5      # max |x - L/2| and |y - L/2| (lattice units)
-GATE_STR_LO: float = 0.9       # minimum accepted vortex strength
-GATE_STR_HI: float = 1.1       # maximum accepted vortex strength
+GATE_RADIUS: float = 4.0  # search radius for central defect (lattice units)
+GATE_POS_TOL: float = 1.5  # max |x - L/2| and |y - L/2| (lattice units)
+GATE_STR_LO: float = 0.9  # minimum accepted vortex strength
+GATE_STR_HI: float = 1.1  # maximum accepted vortex strength
 
 
 def _gate_central_defect(
@@ -77,13 +78,13 @@ def _gate_central_defect(
     """
     cx, cy = L / 2, L / 2
     candidates = [
-        t for t in tokens
+        t
+        for t in tokens
         if t["vortex"]["charge"] == charge
         and math.hypot(t["vortex"]["x"] - cx, t["vortex"]["y"] - cy) < radius
     ]
     all_summary = [
-        (t["vortex"]["charge"], t["vortex"]["x"], t["vortex"]["y"])
-        for t in tokens
+        (t["vortex"]["charge"], t["vortex"]["x"], t["vortex"]["y"]) for t in tokens
     ]
     assert len(candidates) == 1, (
         f"Central Defect Gate: expected exactly 1 defect with charge={charge:+d} "
@@ -99,8 +100,7 @@ def _gate_central_defect(
         f"Central Defect Gate: y={v['y']:.2f} not within {pos_tol} of {cy}"
     )
     assert str_lo <= v["strength"] <= str_hi, (
-        f"Central Defect Gate: strength={v['strength']:.4f} not in "
-        f"[{str_lo}, {str_hi}]"
+        f"Central Defect Gate: strength={v['strength']:.4f} not in [{str_lo}, {str_hi}]"
     )
     return tok
 
@@ -112,8 +112,8 @@ def _make_bound_pair_field(L: int = 32, d: float = 4.0) -> np.ndarray:
     """
     theta = np.zeros((L, L), dtype=np.float64)
     cy = L / 2
-    xv = L / 2 - d / 2   # = L/2 − 2
-    xa = L / 2 + d / 2   # = L/2 + 2
+    xv = L / 2 - d / 2  # = L/2 − 2
+    xa = L / 2 + d / 2  # = L/2 + 2
     for i in range(L):
         for j in range(L):
             theta[i, j] = math.atan2(i - cy, j - xv) - math.atan2(i - cy, j - xa)
@@ -123,6 +123,7 @@ def _make_bound_pair_field(L: int = 32, d: float = 4.0) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # §1.1 Single vortex
 # ---------------------------------------------------------------------------
+
 
 class TestSingleVortex:
     """SPEC_VALIDATION §1.1 — Single vortex field.
@@ -138,7 +139,7 @@ class TestSingleVortex:
     """
 
     def test_central_vortex_gate(self):
-        """Central Defect Detection Gate: charge=+1, pos within 1.5, strength in [0.9,1.1]."""
+        """Central Defect Detection Gate: charge=+1, pos <= 1.5, strength [0.9,1.1]."""
         L = 32
         theta = make_single_vortex_field(L)
         tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
@@ -156,6 +157,7 @@ class TestSingleVortex:
 # §1.2 Single antivortex
 # ---------------------------------------------------------------------------
 
+
 class TestSingleAntivortex:
     """SPEC_VALIDATION §1.2 — Single antivortex field.
 
@@ -169,7 +171,7 @@ class TestSingleAntivortex:
     """
 
     def test_central_antivortex_gate(self):
-        """Central Defect Detection Gate: charge=-1, pos within 1.5, strength in [0.9,1.1]."""
+        """Central Defect Detection Gate: charge=-1, pos <= 1.5, strength [0.9,1.1]."""
         L = 32
         theta = _make_single_antivortex_field(L)
         tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
@@ -185,6 +187,7 @@ class TestSingleAntivortex:
 # ---------------------------------------------------------------------------
 # §1.3 Bound pair d=4
 # ---------------------------------------------------------------------------
+
 
 class TestBoundPair:
     def test_token_count(self):
@@ -227,6 +230,7 @@ class TestBoundPair:
 # §1.4 Uniform field (vortex-free)
 # ---------------------------------------------------------------------------
 
+
 class TestUniformField:
     def test_no_vortices(self):
         L = 32
@@ -251,6 +255,7 @@ class TestUniformField:
 # ---------------------------------------------------------------------------
 # High-temperature (random field) sanity check
 # ---------------------------------------------------------------------------
+
 
 class TestRandomField:
     """Sanity checks on a fully disordered (high-T) angle field.
@@ -300,6 +305,7 @@ class TestRandomField:
 # Wrap function unit tests
 # ---------------------------------------------------------------------------
 
+
 class TestWrap:
     """Normative wrap(Δθ) = arctan2(sin(Δθ), cos(Δθ))  — SPEC_FORMULAE §1."""
 
@@ -330,6 +336,7 @@ class TestWrap:
 # Input validation tests
 # ---------------------------------------------------------------------------
 
+
 class TestInputValidation:
     def test_l_too_small_raises(self):
         theta = np.zeros((4, 4))
@@ -350,6 +357,7 @@ class TestInputValidation:
 # ---------------------------------------------------------------------------
 # NaN-corner map-mode plaquettes are skipped (SPEC_ALGORITHMS §1)
 # ---------------------------------------------------------------------------
+
 
 class TestNanHandling:
     def test_nan_corner_plaquette_skipped(self):
@@ -372,6 +380,7 @@ class TestNanHandling:
 # ---------------------------------------------------------------------------
 # Schema field completeness
 # ---------------------------------------------------------------------------
+
 
 class TestTokenFields:
     """Every token must carry the exact fields the schema requires."""
@@ -408,6 +417,7 @@ class TestTokenFields:
 # Vectorized parity and performance regression tests
 # ---------------------------------------------------------------------------
 
+
 def _scalar_reference_extract_vortices(
     theta: np.ndarray, provenance: dict
 ) -> tuple[list[dict], int, list[tuple[int, int]]]:
@@ -443,7 +453,7 @@ def _scalar_reference_extract_vortices(
             dDA = _wrap(A - D)
 
             W_raw = (dAB + dBC + dCD + dDA) / _TWO_PI
-            charge = int(round(W_raw))
+            charge = round(W_raw)
 
             if abs(W_raw - charge) > _CHARGE_TOL:
                 bad_coords.append((i, j))
@@ -499,7 +509,9 @@ class TestVectorizedParityAndPerformance:
             with caplog.at_level(logging.INFO, logger="topostream.extract.vortices"):
                 vec_tokens = extract_vortices(theta, prov)
 
-        assert caught == [], f"Unexpected RuntimeWarnings: {[str(w.message) for w in caught]}"
+        assert caught == [], (
+            f"Unexpected RuntimeWarnings: {[str(w.message) for w in caught]}"
+        )
         assert vec_tokens == ref_tokens
         assert any(
             f"Skipped {ref_nan_skips} NaN-corner plaquettes." in rec.message
@@ -508,6 +520,7 @@ class TestVectorizedParityAndPerformance:
 
     def test_non_integer_winding_parity_and_warnings(self, monkeypatch, caplog):
         import logging
+
         import topostream.extract.vortices as vortices_mod
 
         L = 16
@@ -542,7 +555,7 @@ class TestVectorizedParityAndPerformance:
                     + _perturbed_wrap(D - C)
                     + _perturbed_wrap(A - D)
                 ) / vortices_mod._TWO_PI
-                charge = int(round(W_raw))
+                charge = round(W_raw)
                 if abs(W_raw - charge) > vortices_mod._CHARGE_TOL:
                     ref_bad_coords.append((i, j))
                     continue
@@ -571,10 +584,11 @@ class TestVectorizedParityAndPerformance:
             if rec.levelno == logging.WARNING and "Non-integer winding" in rec.message
         ]
         assert len(warn_records) == len(ref_bad_coords)
-        for msg, (i, j) in zip(warn_records, ref_bad_coords):
+        for msg, (i, j) in zip(warn_records, ref_bad_coords, strict=True):
             assert f"at plaquette ({i}, {j}); skipping." in msg
         assert any(
-            f"Skipped {len(ref_bad_coords)} non-integer winding plaquettes." in rec.message
+            f"Skipped {len(ref_bad_coords)} non-integer winding plaquettes."
+            in rec.message
             for rec in caplog.records
         )
 
@@ -605,5 +619,5 @@ class TestVectorizedParityAndPerformance:
         speedup = scalar_time / vec_time
         assert speedup >= 4.0, (
             f"Expected >= 4.0x speedup on L=64 grid, got {speedup:.2f}x "
-            f"(scalar={scalar_time*1e3:.2f} ms, vec={vec_time*1e3:.2f} ms)"
+            f"(scalar={scalar_time * 1e3:.2f} ms, vec={vec_time * 1e3:.2f} ms)"
         )

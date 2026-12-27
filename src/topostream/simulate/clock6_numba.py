@@ -51,6 +51,7 @@ _ALLOWED_ANGLES: np.ndarray = CLOCK6_ALLOWED_ANGLES
 # Core Numba-jitted Metropolis sweep — Clock6
 # ===================================================================
 
+
 @numba.njit(cache=True)
 def _metropolis_sweep_clock6(
     theta: np.ndarray,
@@ -102,6 +103,7 @@ def _metropolis_sweep_clock6(
 # ===================================================================
 # Public API
 # ===================================================================
+
 
 def init_config_clock6(L: int, seed: int) -> np.ndarray:
     """Initialise θ[L, L] with each site randomly chosen from the 6 clock states.

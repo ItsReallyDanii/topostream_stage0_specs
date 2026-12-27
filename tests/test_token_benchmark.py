@@ -25,6 +25,7 @@ import math
 
 import numpy as np
 
+from tests.helpers import make_provenance, make_vortex_token
 from topostream.analysis.token_benchmark import (
     ComparisonResult,
     MatchResult,
@@ -37,12 +38,11 @@ from topostream.analysis.token_benchmark import (
     result_to_dict,
 )
 from topostream.extract.pairing import minimum_image_distance
-from tests.helpers import make_provenance, make_vortex_token
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_pair_token(v_id, a_id, sep_r, *, model="XY", L=16, T=0.9, seed=42):
     return {
@@ -61,16 +61,15 @@ def _make_pair_token(v_id, a_id, sep_r, *, model="XY", L=16, T=0.9, seed=42):
 
 def _write_jsonl(tokens, path):
     with open(path, "w") as f:
-        for tok in tokens:
-            f.write(json.dumps(tok, sort_keys=True) + "\n")
+        f.writelines(json.dumps(tok, sort_keys=True) + "\n" for tok in tokens)
 
 
 # ---------------------------------------------------------------------------
 # Tests: token loading
 # ---------------------------------------------------------------------------
 
-class TestTokenLoading:
 
+class TestTokenLoading:
     def test_load_tokens_reads_all_lines(self, tmp_path):
         tokens = [
             make_vortex_token(0.5, 0.5, +1),
@@ -107,8 +106,8 @@ class TestTokenLoading:
 # Tests: spatial matching
 # ---------------------------------------------------------------------------
 
-class TestSpatialMatching:
 
+class TestSpatialMatching:
     def test_pbc_distance_simple(self):
         d = minimum_image_distance(0.5, 0.5, 1.5, 0.5, 16)
         assert abs(d - 1.0) < 1e-10
@@ -225,10 +224,10 @@ class TestSpatialMatching:
             VortexRecord("re", -1e-17, 10.0, -1, 1.0, 1.0),
         ]
         cand = [
-            VortexRecord("cx", 15.75, 5.0, +1, 1.0, 1.0),   # dx = 0.5
-            VortexRecord("cy", 7.0, 15.75, +1, 1.0, 1.0),   # dy = 0.5
-            VortexRecord("cc", 15.75, 15.75, -1, 1.0, 1.0), # d = sqrt(0.5)
-            VortexRecord("ce", 0.0, 10.0, -1, 1.0, 1.0),    # d ~ 1e-17
+            VortexRecord("cx", 15.75, 5.0, +1, 1.0, 1.0),  # dx = 0.5
+            VortexRecord("cy", 7.0, 15.75, +1, 1.0, 1.0),  # dy = 0.5
+            VortexRecord("cc", 15.75, 15.75, -1, 1.0, 1.0),  # d = sqrt(0.5)
+            VortexRecord("ce", 0.0, 10.0, -1, 1.0, 1.0),  # d ~ 1e-17
         ]
         result = match_vortex_sets(ref, cand, L=L, tol=1.0)
         assert result.n_matched == 4
@@ -237,7 +236,7 @@ class TestSpatialMatching:
 
     def test_equidistant_tie_breaking(self):
         """Equidistant candidates break ties by (d, i, j) identically to brute force."""
-        # r0 at (5.0, 5.0) is equidistant (d=1.0) to c0 at (4.0, 5.0) and c1 at (6.0, 5.0).
+        # r0 at (5.0, 5.0) is equidistant (d=1.0) to c0 (4.0, 5.0) and c1 (6.0, 5.0).
         # r1 at (7.0, 5.0) is at d=1.0 from c1 and d=3.0 from c0.
         # Greedy (d, i, j) picks (1.0, 0, 0) first, leaving c1 free for r1 -> 2 matches.
         ref = [
@@ -261,7 +260,9 @@ class TestSpatialMatching:
         res_same = match_vortex_sets(ref_pos, cand_pos, L=16, tol=1.5)
         assert res_same.n_matched == 1
 
-        res_empty_ref_neg = match_vortex_sets(ref_pos, cand_pos + cand_neg, L=16, tol=1.5)
+        res_empty_ref_neg = match_vortex_sets(
+            ref_pos, cand_pos + cand_neg, L=16, tol=1.5
+        )
         assert res_empty_ref_neg.n_matched == 1
         assert res_empty_ref_neg.n_cand == 2
 
@@ -345,8 +346,8 @@ class TestSpatialMatching:
 # Tests: compare_token_streams
 # ---------------------------------------------------------------------------
 
-class TestCompareTokenStreams:
 
+class TestCompareTokenStreams:
     def test_identical_streams_perfect_scores(self, tmp_path):
         """Same JSONL for ref and cand → recall=1, precision=1, PF_err=0."""
         tokens = [
@@ -404,16 +405,20 @@ class TestCompareTokenStreams:
 # Tests: result formatting
 # ---------------------------------------------------------------------------
 
-class TestResultFormatting:
 
+class TestResultFormatting:
     def test_result_to_dict_keys(self):
         mr = MatchResult(
-            n_ref=10, n_cand=12, n_matched=9,
-            recall=0.9, precision=0.75,
+            n_ref=10,
+            n_cand=12,
+            n_matched=9,
+            recall=0.9,
+            precision=0.75,
             false_positive_rate=0.25,
         )
         cr = ComparisonResult(
-            ref_path="ref.jsonl", cand_path="cand.jsonl",
+            ref_path="ref.jsonl",
+            cand_path="cand.jsonl",
             condition_label="test",
             match=mr,
             paired_fraction_ref=0.8,
@@ -427,12 +432,21 @@ class TestResultFormatting:
         )
         d = result_to_dict(cr)
         required_keys = {
-            "condition_label", "ref_vortex_count", "cand_vortex_count",
-            "matched_vortex_count", "recall", "precision",
-            "false_positive_rate", "paired_fraction_ref",
-            "paired_fraction_cand", "paired_fraction_error",
-            "mean_separation_ref", "mean_separation_cand",
-            "mean_separation_error", "mean_confidence_ref",
-            "mean_confidence_cand", "match_tolerance_used",
+            "condition_label",
+            "ref_vortex_count",
+            "cand_vortex_count",
+            "matched_vortex_count",
+            "recall",
+            "precision",
+            "false_positive_rate",
+            "paired_fraction_ref",
+            "paired_fraction_cand",
+            "paired_fraction_error",
+            "mean_separation_ref",
+            "mean_separation_cand",
+            "mean_separation_error",
+            "mean_confidence_ref",
+            "mean_confidence_cand",
+            "match_tolerance_used",
         }
         assert required_keys.issubset(d.keys())

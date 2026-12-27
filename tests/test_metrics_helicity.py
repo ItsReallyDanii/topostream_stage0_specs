@@ -21,13 +21,13 @@ import time
 import numpy as np
 import pytest
 
-from topostream.metrics.helicity import compute_helicity, compute_helicity_ensemble
 from tests.helpers import random_field, uniform_field
-
+from topostream.metrics.helicity import compute_helicity, compute_helicity_ensemble
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _slightly_disordered(L: int = 32, sigma: float = 0.1, seed: int = 42) -> np.ndarray:
     """Nearly ordered: θ ≈ 0 + small Gaussian noise."""
@@ -38,6 +38,7 @@ def _slightly_disordered(L: int = 32, sigma: float = 0.1, seed: int = 42) -> np.
 # ---------------------------------------------------------------------------
 # Finite values / no crash
 # ---------------------------------------------------------------------------
+
 
 class TestHelicityBasic:
     def test_returns_tuple(self):
@@ -74,6 +75,7 @@ class TestHelicityBasic:
 # ---------------------------------------------------------------------------
 # Physical sanity: ordered field → high Υ
 # ---------------------------------------------------------------------------
+
 
 class TestHelicityPhysics:
     def test_uniform_field_high_upsilon(self):
@@ -136,6 +138,7 @@ class TestHelicityPhysics:
 # Determinism
 # ---------------------------------------------------------------------------
 
+
 class TestHelicityDeterminism:
     def test_same_input_same_output(self):
         theta = random_field(16, seed=99)
@@ -148,6 +151,7 @@ class TestHelicityDeterminism:
 # ---------------------------------------------------------------------------
 # Ensemble / jackknife
 # ---------------------------------------------------------------------------
+
 
 class TestHelicityEnsemble:
     def test_single_config_zero_err(self):
@@ -168,6 +172,7 @@ class TestHelicityEnsemble:
 
     def test_parity_against_reference_roll_and_delete(self):
         """Numerical parity against the reference np.roll + np.delete formulas."""
+
         def _ref_single(theta: np.ndarray, T: float, J: float) -> float:
             L = theta.shape[0]
             dtheta_x = theta - np.roll(theta, -1, axis=1)
@@ -178,7 +183,9 @@ class TestHelicityEnsemble:
         def _ref_ensemble(
             configs: list[np.ndarray], T: float, J: float = 1.0
         ) -> tuple[float, float]:
-            samples = np.array([_ref_single(c, T, J) for c in configs], dtype=np.float64)
+            samples = np.array(
+                [_ref_single(c, T, J) for c in configs], dtype=np.float64
+            )
             mean_val = float(np.mean(samples))
             n = len(samples)
             jk_estimates = np.empty(n, dtype=np.float64)
@@ -190,7 +197,9 @@ class TestHelicityEnsemble:
         rng = np.random.default_rng(42)
         for L in (16, 32):
             for n in (2, 16, 64):
-                configs = [rng.uniform(-math.pi, math.pi, size=(L, L)) for _ in range(n)]
+                configs = [
+                    rng.uniform(-math.pi, math.pi, size=(L, L)) for _ in range(n)
+                ]
                 for J in (1.0, 1.5):
                     got_mean, got_err = compute_helicity_ensemble(configs, T=0.9, J=J)
                     ref_mean, ref_err = _ref_ensemble(configs, T=0.9, J=J)
@@ -261,13 +270,15 @@ class TestHelicityEnsemble:
         assert math.isfinite(mean_val)
         assert math.isfinite(err)
         assert err >= 0.0
-        # Quadratic np.delete at n=5000 takes multiple seconds; O(n) + Numba is well under 1s.
+        # Quadratic np.delete at n=5000 takes multiple seconds;
+        # O(n) + Numba is well under 1s.
         assert elapsed < 2.0, f"compute_helicity_ensemble(n=5000) took {elapsed:.3f}s"
 
 
 # ---------------------------------------------------------------------------
 # J-scaling invariance and coupling edge cases
 # ---------------------------------------------------------------------------
+
 
 class TestHelicityCouplingScaling:
     def test_single_config_T_over_J_invariance(self):
@@ -289,7 +300,7 @@ class TestHelicityCouplingScaling:
             assert ups / (k * J0) == pytest.approx(base_scaled, rel=1e-12, abs=1e-12)
 
     def test_ensemble_T_over_J_invariance(self):
-        """compute_helicity_ensemble scales both mean and jackknife error linearly with J at fixed T/J."""
+        """compute_helicity_ensemble scales mean and jackknife err linearly with J."""
         rng = np.random.default_rng(124)
         configs = [rng.uniform(-math.pi, math.pi, size=(16, 16)) for _ in range(12)]
 
@@ -299,8 +310,12 @@ class TestHelicityCouplingScaling:
 
         for k in (0.5, 1.5, 2.0, 4.0):
             mean_val, err_val = compute_helicity_ensemble(configs, T=k * T0, J=k * J0)
-            assert mean_val / (k * J0) == pytest.approx(base_mean / J0, rel=1e-12, abs=1e-12)
-            assert err_val / (k * J0) == pytest.approx(base_err / J0, rel=1e-12, abs=1e-12)
+            assert mean_val / (k * J0) == pytest.approx(
+                base_mean / J0, rel=1e-12, abs=1e-12
+            )
+            assert err_val / (k * J0) == pytest.approx(
+                base_err / J0, rel=1e-12, abs=1e-12
+            )
 
     def test_zero_coupling_returns_zero(self):
         """J = 0.0 returns 0.0 cleanly without numerical errors."""

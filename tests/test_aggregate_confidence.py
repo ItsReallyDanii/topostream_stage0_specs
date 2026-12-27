@@ -23,19 +23,19 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests.helpers import make_provenance, make_vortex_token
 from topostream.aggregate.confidence import (
+    aggregate_results_dir,
     compute_condition_aggregate,
     compute_per_vortex_confidence,
     minimum_image_distance,
-    aggregate_results_dir,
 )
 from topostream.io.schema_validate import validate_token
-from tests.helpers import make_provenance, make_vortex_token
-
 
 # ---------------------------------------------------------------------------
 # Tests: minimum_image_distance (PBC)
 # ---------------------------------------------------------------------------
+
 
 class TestMinimumImageDistance:
     """PBC distance function used for vortex matching."""
@@ -78,6 +78,7 @@ class TestMinimumImageDistance:
 # Tests: Perfect repeatability → confidence 1.0
 # ---------------------------------------------------------------------------
 
+
 class TestPerfectRepeatability:
     """When all seeds detect the same vortex at the same location,
     confidence must be 1.0 and stability must be 1.0."""
@@ -92,7 +93,10 @@ class TestPerfectRepeatability:
             ]
 
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         assert summary["N_seeds"] == 4
@@ -118,7 +122,10 @@ class TestPerfectRepeatability:
             ]
 
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         assert summary["mu_vortex_count"] == 2.0
@@ -134,6 +141,7 @@ class TestPerfectRepeatability:
 # Tests: One missed detection → confidence 0.75
 # ---------------------------------------------------------------------------
 
+
 class TestPartialDetection:
     """When one of 4 seeds misses a vortex, confidence = 3/4 = 0.75."""
 
@@ -147,7 +155,10 @@ class TestPartialDetection:
         }
 
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         assert summary["N_seeds"] == 4
@@ -170,7 +181,8 @@ class TestPartialDetection:
         }
 
         consensus = compute_per_vortex_confidence(
-            seeds_dict, L=L,
+            seeds_dict,
+            L=L,
         )
 
         assert len(consensus) == 1
@@ -180,6 +192,7 @@ class TestPartialDetection:
 # ---------------------------------------------------------------------------
 # Tests: Opposite charges do not merge
 # ---------------------------------------------------------------------------
+
 
 class TestChargeIsolation:
     """Vortex (+1) and antivortex (-1) at the same location must NOT merge."""
@@ -198,7 +211,10 @@ class TestChargeIsolation:
         }
 
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         # Must get 2 clusters: one for +1, one for -1.
@@ -225,7 +241,10 @@ class TestChargeIsolation:
         }
 
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         assert summary["n_consensus_clusters"] == 2
@@ -237,6 +256,7 @@ class TestChargeIsolation:
 # ---------------------------------------------------------------------------
 # Tests: Periodic boundary wrap matching
 # ---------------------------------------------------------------------------
+
 
 class TestPBCWrapMatching:
     """Vortices near opposite edges should match across boundaries."""
@@ -251,7 +271,9 @@ class TestPBCWrapMatching:
         }
 
         consensus = compute_per_vortex_confidence(
-            seeds_dict, L=L, match_tolerance=1.0,
+            seeds_dict,
+            L=L,
+            match_tolerance=1.0,
         )
 
         # Should merge into one cluster with confidence 1.0
@@ -266,7 +288,9 @@ class TestPBCWrapMatching:
         }
 
         consensus = compute_per_vortex_confidence(
-            seeds_dict, L=L, match_tolerance=1.0,
+            seeds_dict,
+            L=L,
+            match_tolerance=1.0,
         )
 
         assert len(consensus) == 1
@@ -281,7 +305,9 @@ class TestPBCWrapMatching:
         }
 
         consensus = compute_per_vortex_confidence(
-            seeds_dict, L=L, match_tolerance=1.0,
+            seeds_dict,
+            L=L,
+            match_tolerance=1.0,
         )
 
         # 5.0 apart — should NOT merge. Each has confidence 0.5.
@@ -294,6 +320,7 @@ class TestPBCWrapMatching:
 # Tests: global_detection_stability formula
 # ---------------------------------------------------------------------------
 
+
 class TestGlobalDetectionStability:
     """Verify the SPEC_UQ §3 formula:
     global_detection_stability = clip(1 − σ_count / max(μ_count, ε), 0, 1)
@@ -302,24 +329,29 @@ class TestGlobalDetectionStability:
     def test_all_identical_counts(self):
         """σ = 0 → stability = 1.0."""
         seeds_dict = {
-            s: [make_vortex_token(5.5, 5.5, +1, seed=s)]
-            for s in [42, 43, 44, 45]
+            s: [make_vortex_token(5.5, 5.5, +1, seed=s)] for s in [42, 43, 44, 45]
         }
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=16, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=16,
+            T=0.9,
         )
         assert summary["global_detection_stability"] == 1.0
 
     def test_high_variance(self):
-        """Counts = [0, 0, 0, 4] → μ=1, σ=sqrt(3) ≈ 1.732 → stability = clip(1-1.732, 0, 1) = 0."""
+        """Counts [0, 0, 0, 4] -> μ=1, σ=sqrt(3) ≈ 1.732 -> stability = 0."""
         seeds_dict = {
             42: [],
             43: [],
             44: [],
-            45: [make_vortex_token(i+0.5, 0.5, +1, seed=45) for i in range(4)],
+            45: [make_vortex_token(i + 0.5, 0.5, +1, seed=45) for i in range(4)],
         }
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=16, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=16,
+            T=0.9,
         )
         # counts = [0, 0, 0, 4], mu=1.0, sigma=sqrt(3) ≈ 1.732
         # stability = clip(1 - 1.732/1.0, 0, 1) = 0.0
@@ -329,12 +361,18 @@ class TestGlobalDetectionStability:
         """Counts = [2, 2, 2, 0] → μ=1.5, σ=std(...) → check formula."""
         L = 16
         seeds_dict = {
-            42: [make_vortex_token(1.5, 1.5, +1, seed=42, L=L),
-                 make_vortex_token(3.5, 3.5, -1, seed=42, L=L)],
-            43: [make_vortex_token(1.5, 1.5, +1, seed=43, L=L),
-                 make_vortex_token(3.5, 3.5, -1, seed=43, L=L)],
-            44: [make_vortex_token(1.5, 1.5, +1, seed=44, L=L),
-                 make_vortex_token(3.5, 3.5, -1, seed=44, L=L)],
+            42: [
+                make_vortex_token(1.5, 1.5, +1, seed=42, L=L),
+                make_vortex_token(3.5, 3.5, -1, seed=42, L=L),
+            ],
+            43: [
+                make_vortex_token(1.5, 1.5, +1, seed=43, L=L),
+                make_vortex_token(3.5, 3.5, -1, seed=43, L=L),
+            ],
+            44: [
+                make_vortex_token(1.5, 1.5, +1, seed=44, L=L),
+                make_vortex_token(3.5, 3.5, -1, seed=44, L=L),
+            ],
             45: [],  # seed 45 detects nothing
         }
         counts = np.array([2, 2, 2, 0], dtype=np.float64)
@@ -343,7 +381,10 @@ class TestGlobalDetectionStability:
         expected = float(np.clip(1.0 - sigma / max(mu, 1e-12), 0.0, 1.0))
 
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         assert abs(summary["mu_vortex_count"] - mu) < 1e-12
@@ -355,7 +396,10 @@ class TestGlobalDetectionStability:
         (1 - 0/eps = 1 - 0 = 1, clipped to [0,1])."""
         seeds_dict = {42: [], 43: [], 44: [], 45: []}
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=16, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=16,
+            T=0.9,
         )
         assert summary["mu_vortex_count"] == 0.0
         assert summary["sigma_vortex_count"] == 0.0
@@ -366,6 +410,7 @@ class TestGlobalDetectionStability:
 # ---------------------------------------------------------------------------
 # Tests: Schema compliance after aggregation
 # ---------------------------------------------------------------------------
+
 
 class TestSchemaAfterAggregation:
     """Updated tokens must still validate against the schema."""
@@ -396,7 +441,9 @@ class TestSchemaAfterAggregation:
 
             # Re-read aggregated token files and validate against schema.
             for seed in [42, 43, 44, 45]:
-                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                agg_fname = (
+                    f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                )
                 assert (tmpdir / agg_fname).exists(), f"Missing {agg_fname}"
                 with (tmpdir / agg_fname).open() as f:
                     for line in f:
@@ -452,6 +499,7 @@ class TestSchemaAfterAggregation:
 # Tests: Edge cases
 # ---------------------------------------------------------------------------
 
+
 class TestEdgeCases:
     def test_single_seed(self):
         """With one seed, confidence = 1.0 and stability = 1.0.
@@ -463,7 +511,10 @@ class TestEdgeCases:
             42: [make_vortex_token(5.5, 5.5, +1, seed=42, L=L)],
         }
         summary = compute_condition_aggregate(
-            seeds_dict, model="XY", L=L, T=0.9,
+            seeds_dict,
+            model="XY",
+            L=L,
+            T=0.9,
         )
         assert summary["N_seeds"] == 1
         assert summary["global_detection_stability"] == 1.0
@@ -480,7 +531,9 @@ class TestEdgeCases:
         }
 
         consensus = compute_per_vortex_confidence(
-            seeds_dict, L=L, match_tolerance=1.0,
+            seeds_dict,
+            L=L,
+            match_tolerance=1.0,
         )
 
         # All within tolerance of each other → single cluster, confidence 1.0.
@@ -527,9 +580,9 @@ class TestEdgeCases:
             # Re-read AGGREGATED file: pair token should be unchanged.
             agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl"
             with (tmpdir / agg_fname).open() as f:
-                lines = [json.loads(l.strip()) for l in f if l.strip()]
+                lines = [json.loads(line.strip()) for line in f if line.strip()]
 
-            pair_lines = [l for l in lines if l["token_type"] == "pair"]
+            pair_lines = [line for line in lines if line["token_type"] == "pair"]
             assert len(pair_lines) == 1
             assert pair_lines[0]["pair"]["pair_id"] == pair_tok["pair"]["pair_id"]
 
@@ -540,6 +593,7 @@ class TestEdgeCases:
 # ---------------------------------------------------------------------------
 # Tests: Order invariance
 # ---------------------------------------------------------------------------
+
 
 class TestOrderInvariance:
     """Confidence results must not depend on the order seeds are processed."""
@@ -558,21 +612,35 @@ class TestOrderInvariance:
         # Forward order.
         summary_fwd = compute_condition_aggregate(
             dict(sorted(base.items())),
-            model="XY", L=L, T=0.9,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
         # Reverse order.
         summary_rev = compute_condition_aggregate(
             dict(sorted(base.items(), reverse=True)),
-            model="XY", L=L, T=0.9,
+            model="XY",
+            L=L,
+            T=0.9,
         )
 
-        assert summary_fwd["n_consensus_clusters"] == summary_rev["n_consensus_clusters"]
-        assert summary_fwd["global_detection_stability"] == summary_rev["global_detection_stability"]
+        assert (
+            summary_fwd["n_consensus_clusters"] == summary_rev["n_consensus_clusters"]
+        )
+        assert (
+            summary_fwd["global_detection_stability"]
+            == summary_rev["global_detection_stability"]
+        )
 
         for cv_f, cv_r in zip(
-            sorted(summary_fwd["consensus_vortices"], key=lambda c: (c["charge"], c["x"])),
-            sorted(summary_rev["consensus_vortices"], key=lambda c: (c["charge"], c["x"])),
+            sorted(
+                summary_fwd["consensus_vortices"], key=lambda c: (c["charge"], c["x"])
+            ),
+            sorted(
+                summary_rev["consensus_vortices"], key=lambda c: (c["charge"], c["x"])
+            ),
+            strict=True,
         ):
             assert cv_f["confidence"] == cv_r["confidence"]
             assert cv_f["n_detections"] == cv_r["n_detections"]
@@ -590,6 +658,7 @@ class TestOrderInvariance:
         }
 
         import itertools
+
         results = []
         for perm in itertools.permutations(base.keys()):
             d = {k: base[k] for k in perm}
@@ -602,6 +671,7 @@ class TestOrderInvariance:
             for cv_a, cv_b in zip(
                 sorted(s["consensus_vortices"], key=lambda c: c["charge"]),
                 sorted(results[0]["consensus_vortices"], key=lambda c: c["charge"]),
+                strict=True,
             ):
                 assert cv_a["confidence"] == cv_b["confidence"]
 
@@ -609,6 +679,7 @@ class TestOrderInvariance:
 # ---------------------------------------------------------------------------
 # Tests: Idempotence
 # ---------------------------------------------------------------------------
+
 
 class TestIdempotence:
     """Running aggregation twice must produce identical outputs."""
@@ -644,9 +715,13 @@ class TestIdempotence:
 
             agg_tokens_1 = {}
             for seed in [42, 43, 44, 45]:
-                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                agg_fname = (
+                    f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                )
                 with (tmpdir / agg_fname).open() as f:
-                    agg_tokens_1[seed] = [json.loads(l.strip()) for l in f if l.strip()]
+                    agg_tokens_1[seed] = [
+                        json.loads(line.strip()) for line in f if line.strip()
+                    ]
 
             # Second aggregation.
             results_2 = aggregate_results_dir(tmpdir)
@@ -657,9 +732,13 @@ class TestIdempotence:
 
             agg_tokens_2 = {}
             for seed in [42, 43, 44, 45]:
-                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                agg_fname = (
+                    f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                )
                 with (tmpdir / agg_fname).open() as f:
-                    agg_tokens_2[seed] = [json.loads(l.strip()) for l in f if l.strip()]
+                    agg_tokens_2[seed] = [
+                        json.loads(line.strip()) for line in f if line.strip()
+                    ]
 
             # Aggregate JSON must be identical.
             assert agg_1 == agg_2
@@ -671,8 +750,15 @@ class TestIdempotence:
             # Confidence values must match.
             key = (model, L, T)
             for cv_1, cv_2 in zip(
-                sorted(results_1[key]["consensus_vortices"], key=lambda c: (c["charge"], c["x"])),
-                sorted(results_2[key]["consensus_vortices"], key=lambda c: (c["charge"], c["x"])),
+                sorted(
+                    results_1[key]["consensus_vortices"],
+                    key=lambda c: (c["charge"], c["x"]),
+                ),
+                sorted(
+                    results_2[key]["consensus_vortices"],
+                    key=lambda c: (c["charge"], c["x"]),
+                ),
+                strict=True,
             ):
                 assert cv_1["confidence"] == cv_2["confidence"]
                 assert cv_1["n_detections"] == cv_2["n_detections"]
@@ -681,6 +767,7 @@ class TestIdempotence:
 # ---------------------------------------------------------------------------
 # Reference brute-force helpers for parity verification
 # ---------------------------------------------------------------------------
+
 
 def _bruteforce_consensus_clusters(
     seeds_dict: dict[int, list[dict]],
@@ -695,14 +782,16 @@ def _bruteforce_consensus_clusters(
     for seed in seeds:
         for tok in seeds_dict[seed]:
             v = tok["vortex"]
-            all_vortices.append({
-                "x": v["x"],
-                "y": v["y"],
-                "charge": v["charge"],
-                "strength": v["strength"],
-                "seed": seed,
-                "id": v["id"],
-            })
+            all_vortices.append(
+                {
+                    "x": v["x"],
+                    "y": v["y"],
+                    "charge": v["charge"],
+                    "strength": v["strength"],
+                    "seed": seed,
+                    "id": v["id"],
+                }
+            )
 
     clusters: list[dict] = []
     for charge_val in [+1, -1]:
@@ -723,24 +812,33 @@ def _bruteforce_consensus_clusters(
                 other = candidates[j]
                 if other["seed"] in member_seeds:
                     continue
-                if minimum_image_distance(ax, ay, other["x"], other["y"], L) <= match_tolerance:
+                if (
+                    minimum_image_distance(ax, ay, other["x"], other["y"], L)
+                    <= match_tolerance
+                ):
                     members.append(other)
                     assigned[j] = True
                     member_seeds.add(other["seed"])
-            clusters.append({
-                "x": float(np.mean([m["x"] for m in members])),
-                "y": float(np.mean([m["y"] for m in members])),
-                "charge": charge_val,
-                "strength": float(np.mean([m["strength"] for m in members])),
-                "confidence": len(members) / N_seeds,
-                "n_detections": len(members),
-                "detection_seeds": sorted(member_seeds),
-            })
+            clusters.append(
+                {
+                    "x": float(np.mean([m["x"] for m in members])),
+                    "y": float(np.mean([m["y"] for m in members])),
+                    "charge": charge_val,
+                    "strength": float(np.mean([m["strength"] for m in members])),
+                    "confidence": len(members) / N_seeds,
+                    "n_detections": len(members),
+                    "detection_seeds": sorted(member_seeds),
+                }
+            )
     return clusters
 
 
 def _bruteforce_best_confidence(
-    x: float, y: float, charge: int, consensus: list[dict], L: int,
+    x: float,
+    y: float,
+    charge: int,
+    consensus: list[dict],
+    L: int,
 ) -> float:
     """Exact O(C) reference nearest-centroid lookup with earliest-index tie-breaking."""
     best_dist = float("inf")
@@ -774,6 +872,7 @@ def _write_seed_files(
 # Tests: Brute-force parity, tie-breaking, and cKDTree edge cases
 # ---------------------------------------------------------------------------
 
+
 class TestCKDTreeParityAndEdgeCases:
     """Verify cKDTree clustering and lookup match brute-force references identically."""
 
@@ -788,7 +887,9 @@ class TestCKDTreeParityAndEdgeCases:
                 make_vortex_token(15.6, 0.2, -1, seed=42, model=model, L=L, T=T),
             ],
             43: [
-                make_vortex_token(-1e-17, L - 1e-15, +1, seed=43, model=model, L=L, T=T),
+                make_vortex_token(
+                    -1e-17, L - 1e-15, +1, seed=43, model=model, L=L, T=T
+                ),
                 make_vortex_token(0.2, 15.8, -1, seed=43, model=model, L=L, T=T),
             ],
             44: [
@@ -796,7 +897,9 @@ class TestCKDTreeParityAndEdgeCases:
             ],
         }
 
-        ref_clusters = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=1.0)
+        ref_clusters = _bruteforce_consensus_clusters(
+            seeds_dict, L=L, match_tolerance=1.0
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             _write_seed_files(tmp, seeds_dict, model=model, L=L, T=T)
@@ -805,13 +908,19 @@ class TestCKDTreeParityAndEdgeCases:
             assert opt_clusters == ref_clusters
 
             for seed, orig_toks in seeds_dict.items():
-                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                agg_fname = (
+                    f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                )
                 with (tmp / agg_fname).open() as f:
                     agg_toks = [json.loads(line) for line in f if line.strip()]
-                for orig, agg in zip(orig_toks, agg_toks):
+                for orig, agg in zip(orig_toks, agg_toks, strict=True):
                     v = orig["vortex"]
                     expected_conf = _bruteforce_best_confidence(
-                        v["x"], v["y"], v["charge"], ref_clusters, L,
+                        v["x"],
+                        v["y"],
+                        v["charge"],
+                        ref_clusters,
+                        L,
                     )
                     assert agg["vortex"]["confidence"] == expected_conf
 
@@ -825,14 +934,55 @@ class TestCKDTreeParityAndEdgeCases:
         # Two clusters of charge +1 equidistant from (4.0, 4.0):
         # Cluster 0 at (3.0, 4.0) (dist 1.0, conf 0.25) — appears first, must win.
         # Cluster 1 at (5.0, 4.0) (dist 1.0, conf 0.75)
-        # Also test a periodic wrap equidistant tie: (0.0, 8.0) vs (15.0, 8.0) and (1.0, 8.0).
+        # Also test a periodic wrap equidistant tie:
+        # (0.0, 8.0) vs (15.0, 8.0) and (1.0, 8.0).
         consensus = [
-            {"x": 3.0, "y": 4.0, "charge": +1, "strength": 1.0, "confidence": 0.25, "n_detections": 1, "detection_seeds": [42]},
-            {"x": 5.0, "y": 4.0, "charge": +1, "strength": 1.0, "confidence": 0.75, "n_detections": 3, "detection_seeds": [42, 43, 44]},
-            {"x": 15.0, "y": 8.0, "charge": +1, "strength": 1.0, "confidence": 0.50, "n_detections": 2, "detection_seeds": [42, 43]},
-            {"x": 1.0, "y": 8.0, "charge": +1, "strength": 1.0, "confidence": 1.00, "n_detections": 4, "detection_seeds": [42, 43, 44, 45]},
+            {
+                "x": 3.0,
+                "y": 4.0,
+                "charge": +1,
+                "strength": 1.0,
+                "confidence": 0.25,
+                "n_detections": 1,
+                "detection_seeds": [42],
+            },
+            {
+                "x": 5.0,
+                "y": 4.0,
+                "charge": +1,
+                "strength": 1.0,
+                "confidence": 0.75,
+                "n_detections": 3,
+                "detection_seeds": [42, 43, 44],
+            },
+            {
+                "x": 15.0,
+                "y": 8.0,
+                "charge": +1,
+                "strength": 1.0,
+                "confidence": 0.50,
+                "n_detections": 2,
+                "detection_seeds": [42, 43],
+            },
+            {
+                "x": 1.0,
+                "y": 8.0,
+                "charge": +1,
+                "strength": 1.0,
+                "confidence": 1.00,
+                "n_detections": 4,
+                "detection_seeds": [42, 43, 44, 45],
+            },
             # Single cluster for charge -1 to exercise k=1 direct indexing path.
-            {"x": 10.5, "y": 10.5, "charge": -1, "strength": 1.0, "confidence": 0.60, "n_detections": 3, "detection_seeds": [42, 43, 44]},
+            {
+                "x": 10.5,
+                "y": 10.5,
+                "charge": -1,
+                "strength": 1.0,
+                "confidence": 0.60,
+                "n_detections": 3,
+                "detection_seeds": [42, 43, 44],
+            },
         ]
         summary = {"consensus_vortices": consensus}
         seeds_dict = {
@@ -856,7 +1006,11 @@ class TestCKDTreeParityAndEdgeCases:
 
             expected = [
                 _bruteforce_best_confidence(
-                    t["vortex"]["x"], t["vortex"]["y"], t["vortex"]["charge"], consensus, L,
+                    t["vortex"]["x"],
+                    t["vortex"]["y"],
+                    t["vortex"]["charge"],
+                    consensus,
+                    L,
                 )
                 for t in seeds_dict[42]
             ]
@@ -865,7 +1019,7 @@ class TestCKDTreeParityAndEdgeCases:
             assert actual == [0.25, 0.50, 0.60, 0.0]
 
     def test_zero_match_tolerance_and_empty_charge_group(self):
-        """match_tolerance == 0.0 matches only identical positions; empty charge groups work."""
+        """Zero match_tolerance matches identical positions; empty groups work."""
         L = 16
         seeds_dict = {
             42: [
@@ -884,7 +1038,7 @@ class TestCKDTreeParityAndEdgeCases:
         assert sorted(c["confidence"] for c in opt) == [0.5, 0.5, 1.0]
 
     def test_dense_multiseed_parity_with_bruteforce(self):
-        """Dense multi-seed lattice matches brute-force clusters and token confidences."""
+        """Dense multi-seed lattice matches brute-force clusters and confidences."""
         L = 64
         T = 0.9
         model = "XY"
@@ -898,11 +1052,15 @@ class TestCKDTreeParityAndEdgeCases:
             ys = rng.integers(0, L, size=120) + 0.5
             charges = rng.choice([-1, 1], size=120)
             seeds_dict[seed] = [
-                make_vortex_token(float(x), float(y), int(c), seed=seed, model=model, L=L, T=T)
-                for x, y, c in zip(xs, ys, charges)
+                make_vortex_token(
+                    float(x), float(y), int(c), seed=seed, model=model, L=L, T=T
+                )
+                for x, y, c in zip(xs, ys, charges, strict=True)
             ]
 
-        ref_clusters = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=1.0)
+        ref_clusters = _bruteforce_consensus_clusters(
+            seeds_dict, L=L, match_tolerance=1.0
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             _write_seed_files(tmp, seeds_dict, model=model, L=L, T=T)
@@ -911,14 +1069,20 @@ class TestCKDTreeParityAndEdgeCases:
             assert opt_clusters == ref_clusters
 
             for seed, orig_toks in seeds_dict.items():
-                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                agg_fname = (
+                    f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                )
                 with (tmp / agg_fname).open() as f:
                     agg_toks = [json.loads(line) for line in f if line.strip()]
                 assert len(agg_toks) == len(orig_toks)
-                for orig, agg in zip(orig_toks, agg_toks):
+                for orig, agg in zip(orig_toks, agg_toks, strict=True):
                     v = orig["vortex"]
                     expected_conf = _bruteforce_best_confidence(
-                        v["x"], v["y"], v["charge"], ref_clusters, L,
+                        v["x"],
+                        v["y"],
+                        v["charge"],
+                        ref_clusters,
+                        L,
                     )
                     assert agg["vortex"]["confidence"] == expected_conf
 
@@ -927,12 +1091,14 @@ class TestCKDTreeParityAndEdgeCases:
 # Tests: Scaling / timing regression at N=5000
 # ---------------------------------------------------------------------------
 
+
 class TestScalingRegression:
     """Ensure cKDTree acceleration keeps N=5000 aggregation fast."""
 
     def test_n5000_multiseed_timing_regression(self):
         """10-seed L=64 aggregation with N=5000 vortices completes well under 1.5s."""
         import time
+
         from topostream.aggregate.confidence import _update_token_files
 
         L = 64
@@ -949,8 +1115,10 @@ class TestScalingRegression:
             ys = rng.uniform(0.0, float(L), size=per_seed)
             charges = rng.choice([-1, 1], size=per_seed)
             seeds_dict[seed] = [
-                make_vortex_token(float(x), float(y), int(c), seed=seed, model=model, L=L, T=T)
-                for x, y, c in zip(xs, ys, charges)
+                make_vortex_token(
+                    float(x), float(y), int(c), seed=seed, model=model, L=L, T=T
+                )
+                for x, y, c in zip(xs, ys, charges, strict=True)
             ]
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -959,7 +1127,11 @@ class TestScalingRegression:
 
             t0 = time.perf_counter()
             summary = compute_condition_aggregate(
-                seeds_dict, model=model, L=L, T=T, match_tolerance=1.0,
+                seeds_dict,
+                model=model,
+                L=L,
+                T=T,
+                match_tolerance=1.0,
             )
             _update_token_files(tmp, (model, L, T), summary, seeds_dict)
             elapsed = time.perf_counter() - t0
@@ -974,22 +1146,29 @@ class TestScalingRegression:
 # Tests: Path traversal & model validation protection (CWE-22)
 # ---------------------------------------------------------------------------
 
+
 class TestPathTraversalProtection:
     """Reject untrusted provenance.model values and enforce directory containment."""
 
     def test_rejects_traversal_model_with_prefix_subdir(self, tmp_path: Path):
-        """Reproduces CWE-22 payload: model='/../../escaped_canary' with aggregate_/ subdir."""
+        """Reproduces CWE-22 payload: '/../../escaped_canary' with aggregate_/."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         (results_dir / "aggregate_").mkdir()
 
         crafted_tok = make_vortex_token(
-            1.0, 1.0, +1, seed=1, model="/../../escaped_canary", L=16, T=1.0,
+            1.0,
+            1.0,
+            +1,
+            seed=1,
+            model="/../../escaped_canary",
+            L=16,
+            T=1.0,
         )
         token_file = results_dir / "tokens_test.jsonl"
         token_file.write_text(json.dumps(crafted_tok) + "\n")
 
-        with pytest.raises(ValueError, match="provenance.model"):
+        with pytest.raises(ValueError, match=r"provenance\.model"):
             aggregate_results_dir(results_dir)
 
         canary = tmp_path / "escaped_canary_16x16_T1.0000.json"
@@ -1009,8 +1188,10 @@ class TestPathTraversalProtection:
             123,
         ],
     )
-    def test_aggregate_results_dir_rejects_invalid_models(self, tmp_path: Path, bad_model):
-        """All invalid, non-string, empty, or traversal model values raise ValueError."""
+    def test_aggregate_results_dir_rejects_invalid_models(
+        self, tmp_path: Path, bad_model
+    ):
+        """All invalid, empty, or traversal model values raise ValueError."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
 
@@ -1049,7 +1230,7 @@ class TestPathTraversalProtection:
         assert not list(tmp_path.glob("escaped_canary*"))
 
     def test_rejects_symlink_escape_for_aggregate_output(self, tmp_path: Path):
-        """Symlink inside results_dir pointing outside must be rejected before writing."""
+        """Symlink in results_dir pointing outside must be rejected before write."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         outside_target = tmp_path / "outside.json"
@@ -1066,7 +1247,7 @@ class TestPathTraversalProtection:
         assert not outside_target.exists()
 
     def test_rejects_symlink_escape_for_token_src_and_dst(self, tmp_path: Path):
-        """Symlinks at src_file or dst_file pointing outside results_dir must be rejected."""
+        """Symlinks at src_file or dst_file outside results_dir must be rejected."""
         from topostream.aggregate.confidence import _update_token_files
 
         results_dir = tmp_path / "results"
@@ -1107,10 +1288,14 @@ class TestPathTraversalProtection:
         results = aggregate_results_dir(results_dir)
         assert (model, 16, 1.0) in results
         assert (results_dir / f"aggregate_{model}_16x16_T1.0000.json").exists()
-        assert (results_dir / f"tokens_aggregated_{model}_16x16_T1.0000_seed0042.jsonl").exists()
+        assert (
+            results_dir / f"tokens_aggregated_{model}_16x16_T1.0000_seed0042.jsonl"
+        ).exists()
 
-    def test_cli_aggregate_rejects_traversal_without_creating_canary(self, tmp_path: Path):
-        """CLI `python -m topostream.cli aggregate` fails safely on traversal payload."""
+    def test_cli_aggregate_rejects_traversal_without_creating_canary(
+        self, tmp_path: Path
+    ):
+        """CLI `topostream.cli aggregate` fails safely on traversal payload."""
         import subprocess
         import sys
 
@@ -1119,15 +1304,27 @@ class TestPathTraversalProtection:
         (results_dir / "aggregate_").mkdir()
 
         crafted_tok = make_vortex_token(
-            1.0, 1.0, +1, seed=1, model="/../../escaped_canary", L=16, T=1.0,
+            1.0,
+            1.0,
+            +1,
+            seed=1,
+            model="/../../escaped_canary",
+            L=16,
+            T=1.0,
         )
         (results_dir / "tokens_test.jsonl").write_text(json.dumps(crafted_tok) + "\n")
 
         proc = subprocess.run(
-            [sys.executable, "-m", "topostream.cli", "aggregate", "--results-dir", str(results_dir)],
+            [
+                sys.executable,
+                "-m",
+                "topostream.cli",
+                "aggregate",
+                "--results-dir",
+                str(results_dir),
+            ],
             capture_output=True,
             text=True,
         )
         assert proc.returncode != 0
         assert not (tmp_path / "escaped_canary_16x16_T1.0000.json").exists()
-

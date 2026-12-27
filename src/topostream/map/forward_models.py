@@ -25,10 +25,10 @@ from __future__ import annotations
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-
 # ---------------------------------------------------------------------------
 # 1. Spin-field → vector map
 # ---------------------------------------------------------------------------
+
 
 def to_vector_map(theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Project a spin-angle field into a 2-component vector observable map.
@@ -62,6 +62,7 @@ def to_vector_map(theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 # ---------------------------------------------------------------------------
 # 2. Gaussian blur
 # ---------------------------------------------------------------------------
+
 
 def apply_blur(arr: np.ndarray, sigma: float) -> np.ndarray:
     """Apply a separable Gaussian blur to an array.
@@ -105,6 +106,7 @@ def apply_blur(arr: np.ndarray, sigma: float) -> np.ndarray:
 # 3. Integer downsampling (block average)
 # ---------------------------------------------------------------------------
 
+
 def downsample(arr: np.ndarray, factor: int) -> np.ndarray:
     """Downsample a 2-D array by integer block-averaging.
 
@@ -141,7 +143,7 @@ def downsample(arr: np.ndarray, factor: int) -> np.ndarray:
     H, W = arr.shape
     H_new = H // factor
     W_new = W // factor
-    clipped = arr[:H_new * factor, :W_new * factor]
+    clipped = arr[: H_new * factor, : W_new * factor]
     # Reshape into blocks and take nanmean
     blocks = clipped.reshape(H_new, factor, W_new, factor)
     with np.errstate(all="ignore"):
@@ -151,6 +153,7 @@ def downsample(arr: np.ndarray, factor: int) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # 4. Additive Gaussian noise
 # ---------------------------------------------------------------------------
+
 
 def add_noise(arr: np.ndarray, sigma: float, seed: int | None = None) -> np.ndarray:
     """Add i.i.d. Gaussian noise to an array.
@@ -187,6 +190,7 @@ def add_noise(arr: np.ndarray, sigma: float, seed: int | None = None) -> np.ndar
 # ---------------------------------------------------------------------------
 # 5. Random NaN masking
 # ---------------------------------------------------------------------------
+
 
 def mask_nan(
     arr: np.ndarray,

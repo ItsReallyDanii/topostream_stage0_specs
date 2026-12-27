@@ -1,27 +1,50 @@
-# AGENTS.md
+# AGENTS.md — Developer & Agent Workflow Guide
 
 Instructions for contributors and coding agents working in `topostream_stage0_specs`.
 
-## Repository rules
+## Repository Rules
 
-Read `agents/00_repo_rules.md` before making changes to physics, simulation, schema, or pipeline code.
+Read [`agents/00_repo_rules.md`](agents/00_repo_rules.md) first for mandatory physics, CPU, simulation, schema, reproducibility, and code quality rules.
 
-## Local setup and CI parity
+## Setup
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the full test suite and frozen benchmark verification on every pull request and push to `main` using Python 3.12 (`requires-python = ">=3.10"`).
-
-Run the exact same setup and verification commands locally before opening or updating a pull request:
+Install the package in editable mode with core and development dependencies (`pytest`, `pytest-cov`, `pyyaml`, `ruff`, `mypy`, `pre-commit`):
 
 ```bash
 pip install -e ".[dev]"
-make test
-python -m pytest tests/test_benchmark_stage1.py -v
-./scripts/sync_main_ruleset.sh --check-local
 ```
 
-### What each command verifies
+Install the Git pre-commit hooks so Ruff lint, Ruff format, and mypy run automatically on commit:
 
-- `pip install -e ".[dev]"`: Installs `topostream` in editable mode along with core dependencies (`numpy`, `scipy`, `numba`, `jsonschema`, `pyyaml`) and development/test dependencies (`pytest`, `pytest-cov`, `pyyaml`) defined in `pyproject.toml`.
+```bash
+pre-commit install
+```
+
+## Local Quality Checks & CI Parity
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the full test suite and frozen benchmark verification on every pull request and push to `main` using Python 3.12 (`requires-python = ">=3.10"`).
+
+Run the full local verification suite before pushing or opening/updating a pull request. Each `Makefile` target matches the configured pre-commit hooks and `pyproject.toml` settings:
+
+| Check | Make target | Equivalent command |
+|---|---|---|
+| Lint (including `T201` no-`print` in `src/`) | `make lint` | `ruff check src tests` |
+| Formatting | `make format-check` | `ruff format --check src tests` |
+| Static type checking (`src/`) | `make typecheck` | `mypy src` |
+| Test suite | `make test` | `python -m pytest tests/ -v` |
+| Frozen benchmark regression suite | — | `python -m pytest tests/test_benchmark_stage1.py -v` |
+| Main branch ruleset parity | — | `./scripts/sync_main_ruleset.sh --check-local` |
+| All pre-commit hooks | — | `pre-commit run --all-files` |
+
+To auto-format files locally:
+
+```bash
+ruff format src tests
+```
+
+### What each test and benchmark command verifies
+
+- `pip install -e ".[dev]"`: Installs `topostream` in editable mode along with core dependencies (`numpy`, `scipy`, `numba`, `jsonschema`, `pyyaml`) and development dependencies (`pytest`, `pytest-cov`, `pyyaml`, `ruff`, `mypy`, `pre-commit`) defined in `pyproject.toml`.
 - `make test`: Runs `python -m pytest tests/ -v` across the full pytest suite.
 - `python -m pytest tests/test_benchmark_stage1.py -v`: Runs the Stage 1 benchmark regression suite, verifying committed `frozen/` SHA-256 hashes against `manifest.json`, schema/structural invariants, and live rerun token counts and scalar observables (`helicity`, `helicity_err` within `1e-6`).
 - `./scripts/sync_main_ruleset.sh --check-local`: Verifies that `.github/rulesets/main.json` stays aligned with the CI job name in `.github/workflows/ci.yml`.
@@ -48,6 +71,9 @@ python -m pytest tests/test_benchmark_stage1.py -v
 
 ## Guardrails
 
+- Do not use `print()` in library code under `src/` (enforced by Ruff `T201`); use Python's `logging` module.
+- All functions under `src/` must have type annotations (enforced by `mypy` with `disallow_untyped_defs = true`).
+- Do not disable lint rules globally, add broad `# noqa` suppressions, or skip pre-commit hooks (`--no-verify`).
 - Keep `.github/rulesets/main.json` aligned with `.github/workflows/ci.yml` whenever CI job names change; a name mismatch blocks all merges to `main`.
 - Run `make test` and `python -m pytest tests/test_benchmark_stage1.py -v` in strict mode; do not suppress non-zero exit codes or weaken test assertions to make checks pass.
 - Do not modify frozen benchmark artifacts under `benchmarks/stage1_xy_single_sweep/frozen/` or `benchmarks/stage1_xy_single_sweep/manifest.json` unless you are making an intentional, reviewed physics or benchmark change.

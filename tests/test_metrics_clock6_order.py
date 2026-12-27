@@ -60,6 +60,7 @@ def _random_clock6_config(L: int = L, seed: int = 42) -> np.ndarray:
 # 1. Perfect single-state configuration → clock6_order == 1.0
 # ---------------------------------------------------------------------------
 
+
 class TestPerfectOrder:
     @pytest.mark.parametrize("state_idx", range(6))
     def test_single_state_returns_one(self, state_idx: int):
@@ -73,6 +74,7 @@ class TestPerfectOrder:
 # ---------------------------------------------------------------------------
 # 2. Uniform mixture of all 6 states → clock6_order ≈ 1/6
 # ---------------------------------------------------------------------------
+
 
 class TestUniformMixture:
     def test_uniform_mixture_near_one_sixth(self):
@@ -100,6 +102,7 @@ class TestUniformMixture:
 # 3. Random i.i.d. clock6 field → near 1/6 with tolerance
 # ---------------------------------------------------------------------------
 
+
 class TestRandomClock6Field:
     def test_random_field_near_one_sixth(self):
         cfg = _random_clock6_config(L=32, seed=42)
@@ -123,6 +126,7 @@ class TestRandomClock6Field:
 # 4. Determinism — same input produces same output
 # ---------------------------------------------------------------------------
 
+
 class TestDeterminism:
     def test_same_config_same_result(self):
         cfg = _random_clock6_config(seed=42)
@@ -141,6 +145,7 @@ class TestDeterminism:
 # 5. Shape validation
 # ---------------------------------------------------------------------------
 
+
 class TestShapeValidation:
     def test_non_2d_raises(self):
         with pytest.raises(ValueError):
@@ -155,6 +160,7 @@ class TestShapeValidation:
 # 6. Integration: clock6_order falls as T rises (using run_clock6)
 # ---------------------------------------------------------------------------
 
+
 class TestTemperatureOrdering:
     """clock6_order should be higher at low T (frozen) than at high T (diffuse).
 
@@ -165,24 +171,23 @@ class TestTemperatureOrdering:
 
     def test_low_T_more_concentrated_than_high_T(self):
         import logging
+
         logging.disable(logging.CRITICAL)
 
         from topostream.simulate.clock6_numba import run_clock6
 
         # Low T: system freezes → most spins in one or two states
-        r_cold = run_clock6(L=16, T=0.3, N_equil=200, N_meas=100, N_thin=50,
-                            seed=42)
+        r_cold = run_clock6(L=16, T=0.3, N_equil=200, N_meas=100, N_thin=50, seed=42)
         # High T: uniform mixing among 6 states
-        r_hot = run_clock6(L=16, T=2.5, N_equil=200, N_meas=100, N_thin=50,
-                           seed=42)
+        r_hot = run_clock6(L=16, T=2.5, N_equil=200, N_meas=100, N_thin=50, seed=42)
 
         # Average over measurement configs
-        order_cold = float(np.mean([
-            compute_clock6_order(cfg) for cfg in r_cold["configs"]
-        ]))
-        order_hot = float(np.mean([
-            compute_clock6_order(cfg) for cfg in r_hot["configs"]
-        ]))
+        order_cold = float(
+            np.mean([compute_clock6_order(cfg) for cfg in r_cold["configs"]])
+        )
+        order_hot = float(
+            np.mean([compute_clock6_order(cfg) for cfg in r_hot["configs"]])
+        )
 
         assert order_cold > order_hot, (
             f"clock6_order(T=0.3)={order_cold:.4f} should exceed "
@@ -192,12 +197,12 @@ class TestTemperatureOrdering:
     def test_high_T_near_uniform(self):
         """At T=2.5 the system mixes freely → clock6_order ≈ 1/6."""
         import logging
+
         logging.disable(logging.CRITICAL)
 
         from topostream.simulate.clock6_numba import run_clock6
 
-        r_hot = run_clock6(L=16, T=2.5, N_equil=500, N_meas=500, N_thin=10,
-                           seed=42)
+        r_hot = run_clock6(L=16, T=2.5, N_equil=500, N_meas=500, N_thin=10, seed=42)
         orders = [compute_clock6_order(cfg) for cfg in r_hot["configs"]]
         mean_order = float(np.mean(orders))
 

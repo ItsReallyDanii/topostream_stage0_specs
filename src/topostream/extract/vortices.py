@@ -15,7 +15,7 @@ No other wrapping operator is permitted anywhere in this module.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 
@@ -28,6 +28,7 @@ _CHARGE_TOL = 0.01  # |W_raw − round(W_raw)| threshold from SPEC_ALGORITHMS §
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict]:
     """Extract vortex tokens from a spin-angle configuration.
@@ -85,10 +86,12 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
     bad_mask = valid_mask & (np.abs(W_raw - charge) > _CHARGE_TOL)
     bad_rows, bad_cols = np.nonzero(bad_mask)
     bad_winding = len(bad_rows)
-    for i, j in zip(bad_rows.tolist(), bad_cols.tolist()):
+    for i, j in zip(bad_rows.tolist(), bad_cols.tolist(), strict=True):
         logger.warning(
             "Non-integer winding %.4f at plaquette (%d, %d); skipping.",
-            float(W_raw[i, j]), i, j,
+            float(W_raw[i, j]),
+            i,
+            j,
         )
 
     vortex_mask = valid_mask & ~bad_mask & (charge != 0)
@@ -96,7 +99,7 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
     v_charges = charge[v_rows, v_cols].tolist()
     v_strengths = np.abs(W_raw[v_rows, v_cols]).tolist()
     for i, j, q, strength in zip(
-        v_rows.tolist(), v_cols.tolist(), v_charges, v_strengths
+        v_rows.tolist(), v_cols.tolist(), v_charges, v_strengths, strict=True
     ):
         # Plaquette centre (SPEC_ALGORITHMS §1)
         token = _make_vortex_token(
@@ -130,6 +133,15 @@ def extract_vortices(theta: np.ndarray, provenance: dict[str, Any]) -> list[dict
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+
+@overload
+def _wrap(dtheta: float) -> float: ...
+
+
+@overload
+def _wrap(dtheta: np.ndarray) -> np.ndarray: ...
+
+
 def _wrap(dtheta: float | np.ndarray) -> float | np.ndarray:
     """Normative angle-difference operator (SPEC_FORMULAE §1).
 
@@ -144,18 +156,12 @@ def _wrap(dtheta: float | np.ndarray) -> float | np.ndarray:
 def _validate_theta(theta: np.ndarray) -> None:
     """Raise ValueError if theta is not a valid L×L angle field."""
     if theta.ndim != 2:
-        raise ValueError(
-            f"theta must be a 2-D array; got shape {theta.shape}."
-        )
+        raise ValueError(f"theta must be a 2-D array; got shape {theta.shape}.")
     L_rows, L_cols = theta.shape
     if L_rows != L_cols:
-        raise ValueError(
-            f"theta must be square; got {L_rows}×{L_cols}."
-        )
+        raise ValueError(f"theta must be square; got {L_rows}×{L_cols}.")
     if L_rows < 8:
-        raise ValueError(
-            f"L must be ≥ 8 (SPEC_ALGORITHMS §1); got L={L_rows}."
-        )
+        raise ValueError(f"L must be ≥ 8 (SPEC_ALGORITHMS §1); got L={L_rows}.")
 
 
 def _make_vortex_token(

@@ -727,3 +727,296 @@ class TestIdempotence:
             ):
                 assert cv_1["confidence"] == cv_2["confidence"]
                 assert cv_1["n_detections"] == cv_2["n_detections"]
+
+
+# ---------------------------------------------------------------------------
+# Reference brute-force helpers for parity verification
+# ---------------------------------------------------------------------------
+
+def _bruteforce_consensus_clusters(
+    seeds_dict: dict[int, list[dict]],
+    *,
+    L: int,
+    match_tolerance: float,
+) -> list[dict]:
+    """Exact O(N^2) reference implementation of greedy consensus clustering."""
+    seeds = sorted(seeds_dict.keys())
+    N_seeds = len(seeds)
+    all_vortices: list[dict] = []
+    for seed in seeds:
+        for tok in seeds_dict[seed]:
+            v = tok["vortex"]
+            all_vortices.append({
+                "x": v["x"],
+                "y": v["y"],
+                "charge": v["charge"],
+                "strength": v["strength"],
+                "seed": seed,
+                "id": v["id"],
+            })
+
+    clusters: list[dict] = []
+    for charge_val in [+1, -1]:
+        candidates = [v for v in all_vortices if v["charge"] == charge_val]
+        if not candidates:
+            continue
+        assigned = [False] * len(candidates)
+        for i, cand in enumerate(candidates):
+            if assigned[i]:
+                continue
+            members = [cand]
+            assigned[i] = True
+            member_seeds = {cand["seed"]}
+            ax, ay = cand["x"], cand["y"]
+            for j in range(i + 1, len(candidates)):
+                if assigned[j]:
+                    continue
+                other = candidates[j]
+                if other["seed"] in member_seeds:
+                    continue
+                if minimum_image_distance(ax, ay, other["x"], other["y"], L) <= match_tolerance:
+                    members.append(other)
+                    assigned[j] = True
+                    member_seeds.add(other["seed"])
+            clusters.append({
+                "x": float(np.mean([m["x"] for m in members])),
+                "y": float(np.mean([m["y"] for m in members])),
+                "charge": charge_val,
+                "strength": float(np.mean([m["strength"] for m in members])),
+                "confidence": len(members) / N_seeds,
+                "n_detections": len(members),
+                "detection_seeds": sorted(member_seeds),
+            })
+    return clusters
+
+
+def _bruteforce_best_confidence(
+    x: float, y: float, charge: int, consensus: list[dict], L: int,
+) -> float:
+    """Exact O(C) reference nearest-centroid lookup with earliest-index tie-breaking."""
+    best_dist = float("inf")
+    best_conf = 0.0
+    for c in consensus:
+        if c["charge"] != charge:
+            continue
+        dist = minimum_image_distance(x, y, c["x"], c["y"], L)
+        if dist < best_dist:
+            best_dist = dist
+            best_conf = c["confidence"]
+    return best_conf
+
+
+def _write_seed_files(
+    tmpdir: Path,
+    seeds_dict: dict[int, list[dict]],
+    *,
+    model: str,
+    L: int,
+    T: float,
+) -> None:
+    for seed, toks in seeds_dict.items():
+        fname = f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+        with (tmpdir / fname).open("w") as f:
+            for tok in toks:
+                f.write(json.dumps(tok) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Tests: Brute-force parity, tie-breaking, and cKDTree edge cases
+# ---------------------------------------------------------------------------
+
+class TestCKDTreeParityAndEdgeCases:
+    """Verify cKDTree clustering and lookup match brute-force references identically."""
+
+    def test_parity_across_periodic_boundaries_and_near_zero(self):
+        """Boundary coordinates (0.0, L, -1e-17, L-1e-15, corners) match brute force."""
+        L = 16
+        T = 0.9
+        model = "XY"
+        seeds_dict = {
+            42: [
+                _make_vortex_token(0.0, 0.0, +1, 42, model=model, L=L, T=T),
+                _make_vortex_token(15.6, 0.2, -1, 42, model=model, L=L, T=T),
+            ],
+            43: [
+                _make_vortex_token(-1e-17, L - 1e-15, +1, 43, model=model, L=L, T=T),
+                _make_vortex_token(0.2, 15.8, -1, 43, model=model, L=L, T=T),
+            ],
+            44: [
+                _make_vortex_token(0.4, 15.7, +1, 44, model=model, L=L, T=T),
+            ],
+        }
+
+        ref_clusters = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=1.0)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _write_seed_files(tmp, seeds_dict, model=model, L=L, T=T)
+            results = aggregate_results_dir(tmp, match_tolerance=1.0)
+            opt_clusters = results[(model, L, T)]["consensus_vortices"]
+            assert opt_clusters == ref_clusters
+
+            for seed, orig_toks in seeds_dict.items():
+                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                with (tmp / agg_fname).open() as f:
+                    agg_toks = [json.loads(line) for line in f if line.strip()]
+                for orig, agg in zip(orig_toks, agg_toks):
+                    v = orig["vortex"]
+                    expected_conf = _bruteforce_best_confidence(
+                        v["x"], v["y"], v["charge"], ref_clusters, L,
+                    )
+                    assert agg["vortex"]["confidence"] == expected_conf
+
+    def test_equidistant_centroid_tie_breaks_by_earliest_index(self):
+        """Equidistant clusters must break ties identically to linear scan order."""
+        from topostream.aggregate.confidence import _update_token_files
+
+        L = 16
+        T = 0.9
+        model = "XY"
+        # Two clusters of charge +1 equidistant from (4.0, 4.0):
+        # Cluster 0 at (3.0, 4.0) (dist 1.0, conf 0.25) — appears first, must win.
+        # Cluster 1 at (5.0, 4.0) (dist 1.0, conf 0.75)
+        # Also test a periodic wrap equidistant tie: (0.0, 8.0) vs (15.0, 8.0) and (1.0, 8.0).
+        consensus = [
+            {"x": 3.0, "y": 4.0, "charge": +1, "strength": 1.0, "confidence": 0.25, "n_detections": 1, "detection_seeds": [42]},
+            {"x": 5.0, "y": 4.0, "charge": +1, "strength": 1.0, "confidence": 0.75, "n_detections": 3, "detection_seeds": [42, 43, 44]},
+            {"x": 15.0, "y": 8.0, "charge": +1, "strength": 1.0, "confidence": 0.50, "n_detections": 2, "detection_seeds": [42, 43]},
+            {"x": 1.0, "y": 8.0, "charge": +1, "strength": 1.0, "confidence": 1.00, "n_detections": 4, "detection_seeds": [42, 43, 44, 45]},
+            # Single cluster for charge -1 to exercise k=1 direct indexing path.
+            {"x": 10.5, "y": 10.5, "charge": -1, "strength": 1.0, "confidence": 0.60, "n_detections": 3, "detection_seeds": [42, 43, 44]},
+        ]
+        summary = {"consensus_vortices": consensus}
+        seeds_dict = {
+            42: [
+                _make_vortex_token(4.0, 4.0, +1, 42, model=model, L=L, T=T),
+                _make_vortex_token(0.0, 8.0, +1, 42, model=model, L=L, T=T),
+                _make_vortex_token(2.0, 2.0, -1, 42, model=model, L=L, T=T),
+                # Charge +2 has no consensus clusters -> must fall back to 0.0.
+                _make_vortex_token(6.0, 6.0, +2, 42, model=model, L=L, T=T),
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _write_seed_files(tmp, seeds_dict, model=model, L=L, T=T)
+            _update_token_files(tmp, (model, L, T), summary, seeds_dict)
+
+            agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl"
+            with (tmp / agg_fname).open() as f:
+                agg_toks = [json.loads(line) for line in f if line.strip()]
+
+            expected = [
+                _bruteforce_best_confidence(
+                    t["vortex"]["x"], t["vortex"]["y"], t["vortex"]["charge"], consensus, L,
+                )
+                for t in seeds_dict[42]
+            ]
+            actual = [t["vortex"]["confidence"] for t in agg_toks]
+            assert actual == expected
+            assert actual == [0.25, 0.50, 0.60, 0.0]
+
+    def test_zero_match_tolerance_and_empty_charge_group(self):
+        """match_tolerance == 0.0 matches only identical positions; empty charge groups work."""
+        L = 16
+        seeds_dict = {
+            42: [
+                _make_vortex_token(5.5, 5.5, +1, 42, L=L),
+                _make_vortex_token(7.5, 7.5, +1, 42, L=L),
+            ],
+            43: [
+                _make_vortex_token(5.5, 5.5, +1, 43, L=L),
+                _make_vortex_token(7.5 + 1e-6, 7.5, +1, 43, L=L),
+            ],
+        }
+        ref = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=0.0)
+        opt = compute_per_vortex_confidence(seeds_dict, L=L, match_tolerance=0.0)
+        assert opt == ref
+        assert len(opt) == 3
+        assert sorted(c["confidence"] for c in opt) == [0.5, 0.5, 1.0]
+
+    def test_dense_multiseed_parity_with_bruteforce(self):
+        """Dense multi-seed lattice matches brute-force clusters and token confidences."""
+        L = 64
+        T = 0.9
+        model = "XY"
+        rng = np.random.default_rng(12345)
+        seeds_dict: dict[int, list[dict]] = {}
+        # 10 seeds x 120 vortices = 1200 vortices on L=64 (dense with overlaps & wraps).
+        for s in range(10):
+            seed = 42 + s
+            # Use half-integer lattice centers to induce exact equidistant ties as well.
+            xs = rng.integers(0, L, size=120) + 0.5
+            ys = rng.integers(0, L, size=120) + 0.5
+            charges = rng.choice([-1, 1], size=120)
+            seeds_dict[seed] = [
+                _make_vortex_token(float(x), float(y), int(c), seed, model=model, L=L, T=T)
+                for x, y, c in zip(xs, ys, charges)
+            ]
+
+        ref_clusters = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=1.0)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _write_seed_files(tmp, seeds_dict, model=model, L=L, T=T)
+            results = aggregate_results_dir(tmp, match_tolerance=1.0)
+            opt_clusters = results[(model, L, T)]["consensus_vortices"]
+            assert opt_clusters == ref_clusters
+
+            for seed, orig_toks in seeds_dict.items():
+                agg_fname = f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+                with (tmp / agg_fname).open() as f:
+                    agg_toks = [json.loads(line) for line in f if line.strip()]
+                assert len(agg_toks) == len(orig_toks)
+                for orig, agg in zip(orig_toks, agg_toks):
+                    v = orig["vortex"]
+                    expected_conf = _bruteforce_best_confidence(
+                        v["x"], v["y"], v["charge"], ref_clusters, L,
+                    )
+                    assert agg["vortex"]["confidence"] == expected_conf
+
+
+# ---------------------------------------------------------------------------
+# Tests: Scaling / timing regression at N=5000
+# ---------------------------------------------------------------------------
+
+class TestScalingRegression:
+    """Ensure cKDTree acceleration keeps N=5000 aggregation fast."""
+
+    def test_n5000_multiseed_timing_regression(self):
+        """10-seed L=64 aggregation with N=5000 vortices completes well under 1.5s."""
+        import time
+        from topostream.aggregate.confidence import _update_token_files
+
+        L = 64
+        T = 0.9
+        model = "XY"
+        n_seeds = 10
+        per_seed = 500
+        rng = np.random.default_rng(42)
+        seeds_dict: dict[int, list[dict]] = {}
+
+        for s in range(n_seeds):
+            seed = 42 + s
+            xs = rng.uniform(0.0, float(L), size=per_seed)
+            ys = rng.uniform(0.0, float(L), size=per_seed)
+            charges = rng.choice([-1, 1], size=per_seed)
+            seeds_dict[seed] = [
+                _make_vortex_token(float(x), float(y), int(c), seed, model=model, L=L, T=T)
+                for x, y, c in zip(xs, ys, charges)
+            ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _write_seed_files(tmp, seeds_dict, model=model, L=L, T=T)
+
+            t0 = time.perf_counter()
+            summary = compute_condition_aggregate(
+                seeds_dict, model=model, L=L, T=T, match_tolerance=1.0,
+            )
+            _update_token_files(tmp, (model, L, T), summary, seeds_dict)
+            elapsed = time.perf_counter() - t0
+
+            assert summary["N_seeds"] == n_seeds
+            assert summary["n_consensus_clusters"] > 0
+            # Baseline O(N^2) + O(N*C) takes >3s-11s; cKDTree takes ~0.3s.
+            assert elapsed < 1.5, f"N=5000 aggregation regressed: {elapsed:.3f}s"
+

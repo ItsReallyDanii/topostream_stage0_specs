@@ -42,6 +42,7 @@ from topostream.analysis.token_benchmark import (
 from topostream.extract.pairing import extract_and_pair_tokens
 from topostream.map.adapters import vector_map_to_theta
 from topostream.map.forward_models import add_noise, apply_blur, mask_nan, to_vector_map
+from topostream.simulate.equilibrium_gate import verify_equilibrium_gate
 from topostream.simulate.xy_numba import run_xy
 
 
@@ -131,6 +132,28 @@ def _generate_pipeline_tokens(
     return all_tokens
 
 
+def validate_benchmark_provenance(provenance_path: Path) -> dict:
+    """Validate recorded source commit and equilibrium gate status before downstream analysis.
+
+    Raises RuntimeError if provenance is missing, lacks a source commit, or
+    did not pass the equilibrium verification gate.
+    """
+    if not provenance_path.exists():
+        raise RuntimeError(
+            f"Missing benchmark provenance file: {provenance_path}"
+        )
+    with provenance_path.open(encoding="utf-8") as f:
+        prov = json.load(f)
+    if not prov.get("source_commit"):
+        raise RuntimeError("Benchmark provenance is missing 'source_commit'.")
+    if prov.get("equilibrium_gate_passed") is not True:
+        raise RuntimeError(
+            "Refusing downstream token benchmark analysis: "
+            "equilibrium_gate_passed is not True."
+        )
+    return prov
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -149,11 +172,50 @@ def main() -> None:
     results_dir = Path(args.results_dir)
     results_dir.mkdir(parents=True, exist_ok=True)
 
+    # ---- Step 0: Run equilibrium verification gate & record provenance ----
+    print("Running sampler equilibrium verification gate...")
+    gate = verify_equilibrium_gate(repo_root=REPO_ROOT)
+    provenance_record = {
+        "source_commit": gate["source_commit"],
+        "equilibrium_gate_passed": bool(gate["passed"]),
+        "equilibrium_gate_checks": gate["checks"],
+        "parameters": {
+            "model": "XY",
+            "L": L,
+            "T": T,
+            "J": J,
+            "seed": SEED,
+            "N_equil": N_EQUIL,
+            "N_meas": N_MEAS,
+            "N_thin": N_THIN,
+            "r_max": R_MAX,
+        },
+    }
+    provenance_path = results_dir / "provenance.json"
+    with provenance_path.open("w", encoding="utf-8") as f:
+        json.dump(provenance_record, f, indent=2)
+        f.write("\n")
+
+    if not gate["passed"]:
+        print(
+            "ERROR: Equilibrium verification gate FAILED; refusing to generate "
+            "or consume token benchmark outputs.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     # ---- Step 1: Run simulation ----
     print(f"Running XY simulation: L={L}, T={T}, seed={SEED}")
     result = run_xy(L=L, T=T, J=J, N_equil=N_EQUIL, N_meas=N_MEAS,
                     N_thin=N_THIN, seed=SEED)
     theta_clean = result["configs"][-1]
+    provenance_record["simulation_observables"] = {
+        "helicity": float(result["helicity"]),
+        "helicity_err": float(result["helicity_err"]),
+    }
+    with provenance_path.open("w", encoding="utf-8") as f:
+        json.dump(provenance_record, f, indent=2)
+        f.write("\n")
 
     # ---- Step 2: Produce reference tokens (clean simulation, direct path) ----
     print("Generating reference tokens (clean simulation)...")
@@ -188,10 +250,14 @@ def main() -> None:
         n_p = len([t for t in cand_tokens if t["token_type"] == "pair"])
         print(f"  {label}: {n_v} vortices, {n_p} pairs → {cand_path}")
 
-    # ---- Step 4: Run downstream comparison (token-only) ----
+    # ---- Step 4: Validate provenance before downstream comparison ----
+    validated_prov = validate_benchmark_provenance(provenance_path)
+
     print("\n" + "=" * 72)
     print("DOWNSTREAM TOKEN-ONLY COMPARISON")
     print("=" * 72)
+    print(f"Source commit: {validated_prov['source_commit']}")
+    print(f"Equilibrium gate passed: {validated_prov['equilibrium_gate_passed']}")
     print(f"Matching tolerance: 1.5 lattice units (minimum-image PBC)")
     print(f"Matching rule: same-charge, greedy nearest-first")
     print()
@@ -210,11 +276,20 @@ def main() -> None:
     print(format_results_table(comparison_results))
     print()
 
-    # ---- Step 5: Write machine-readable results ----
-    results_json = [result_to_dict(r) for r in comparison_results]
+    # ---- Step 5: Write machine-readable results with provenance ----
+    results_payload = {
+        "provenance": {
+            "source_commit": validated_prov["source_commit"],
+            "equilibrium_gate_passed": validated_prov["equilibrium_gate_passed"],
+            "provenance_file": str(provenance_path.name),
+            "simulation_observables": validated_prov.get("simulation_observables", {}),
+        },
+        "results": [result_to_dict(r) for r in comparison_results],
+    }
     json_path = results_dir / "benchmark_results.json"
-    with json_path.open("w") as f:
-        json.dump(results_json, f, indent=2)
+    with json_path.open("w", encoding="utf-8") as f:
+        json.dump(results_payload, f, indent=2)
+        f.write("\n")
     print(f"Machine-readable results written to: {json_path}")
 
     # ---- Confidence note ----

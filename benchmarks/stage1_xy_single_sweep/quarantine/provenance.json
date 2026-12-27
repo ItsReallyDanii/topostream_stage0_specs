@@ -1,0 +1,68 @@
+{
+  "status": "quarantined",
+  "valid": false,
+  "reason": "Generated prior to Metropolis energy sign fix in src/topostream/simulate/_mc_common.py; inverted dE produced an antiferromagnetic XY trajectory instead of ferromagnetic equilibrium.",
+  "source_commit": "47c368ee2158a82f80cf982d682cb87cafc59f2c",
+  "source_commit_short": "47c368ee",
+  "parameters": {
+    "model": "XY",
+    "L": 16,
+    "T": 0.9,
+    "J": 1.0,
+    "seed": 42,
+    "N_equil": 1000,
+    "N_meas": 2000,
+    "N_thin": 50,
+    "r_max": 4.0
+  },
+  "contaminated_observables": {
+    "upsilon": -0.7806429306258496,
+    "upsilon_rounded": -0.780643,
+    "upsilon_err": 0.012721968651374796,
+    "n_vortices": 98,
+    "n_pairs": 49,
+    "vortex_density_rho": 0.3828125
+  },
+  "ferromagnetic_reference": {
+    "method": "Independent XY von Mises heat-bath at L=16, T=0.9, J=1.0",
+    "upsilon_mean": 0.6465,
+    "upsilon_stderr": 0.0039,
+    "n_vortices_expected": 2.11,
+    "vortex_density_rho_expected": 0.0082
+  },
+  "quarantined_artifacts": {
+    "sim_XY_16x16_T0.9000_seed0042.npy": {
+      "original_path": "benchmarks/stage1_xy_single_sweep/frozen/sim_XY_16x16_T0.9000_seed0042.npy",
+      "quarantine_path": "benchmarks/stage1_xy_single_sweep/quarantine/47c368ee/sim_XY_16x16_T0.9000_seed0042.npy",
+      "file_sha256": "e71e433528922af71d56308ce9f478740b522a887641c8404082619fbf49d89b",
+      "canonical_manifest_sha256": "427280bdaed104bfbc9d4ca19fecf588f9e608bc249716db9dc3858ebcb4b2d2"
+    },
+    "tokens_XY_16x16_T0.9000_seed0042.jsonl": {
+      "original_path": "benchmarks/stage1_xy_single_sweep/frozen/tokens_XY_16x16_T0.9000_seed0042.jsonl",
+      "quarantine_path": "benchmarks/stage1_xy_single_sweep/quarantine/47c368ee/tokens_XY_16x16_T0.9000_seed0042.jsonl",
+      "file_sha256": "00bc294f328c990b05512adca2e64ee50e3c0c914f3cb4bfac430565b8955588",
+      "canonical_manifest_sha256": "00bc294f328c990b05512adca2e64ee50e3c0c914f3cb4bfac430565b8955588"
+    },
+    "summary_XY_16x16_T0.9000_seed0042.json": {
+      "original_path": "benchmarks/stage1_xy_single_sweep/frozen/summary_XY_16x16_T0.9000_seed0042.json",
+      "quarantine_path": "benchmarks/stage1_xy_single_sweep/quarantine/47c368ee/summary_XY_16x16_T0.9000_seed0042.json",
+      "file_sha256": "b6735abb2f36c7f71b873fc70b842a7ee4e673b30081c1d6be782299a9062515",
+      "canonical_manifest_sha256": "e765422db47a2975e0735da1b375dd859614733fb334899c29d2d97e82e4db65"
+    },
+    "manifest.json": {
+      "original_path": "benchmarks/stage1_xy_single_sweep/manifest.json",
+      "quarantine_path": "benchmarks/stage1_xy_single_sweep/quarantine/47c368ee/manifest.json",
+      "file_sha256": "075e0a62aae44beea0b8d870f87ea1b4276bd53054233e7332ded565edf8f3e5"
+    }
+  },
+  "affected_stage1_files": [
+    "benchmarks/stage1_xy_single_sweep/frozen/sim_XY_16x16_T0.9000_seed0042.npy",
+    "benchmarks/stage1_xy_single_sweep/frozen/tokens_XY_16x16_T0.9000_seed0042.jsonl",
+    "benchmarks/stage1_xy_single_sweep/frozen/summary_XY_16x16_T0.9000_seed0042.json",
+    "benchmarks/stage1_xy_single_sweep/output/sim_XY_16x16_T0.9000_seed0042.npy",
+    "benchmarks/stage1_xy_single_sweep/output/tokens_XY_16x16_T0.9000_seed0042.jsonl",
+    "benchmarks/stage1_xy_single_sweep/output/summary_XY_16x16_T0.9000_seed0042.json",
+    "benchmarks/stage1_xy_single_sweep/manifest.json",
+    "benchmarks/stage1_xy_single_sweep/expected_invariants.json"
+  ]
+}

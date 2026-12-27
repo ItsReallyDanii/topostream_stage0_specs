@@ -134,8 +134,14 @@ def run_benchmark() -> dict:
     jsonl_content = jsonl_path.read_text(encoding="utf-8")
     tok_sha256 = hashlib.sha256(jsonl_content.encode()).hexdigest()
 
+    # Canonical summary hash excludes r_max_used to match test_benchmark_stage1.py.
+    canonical_summary_keys = (
+        "model", "L", "T", "seed",
+        "n_vortices", "n_pairs", "f_paired",
+        "upsilon", "upsilon_err",
+    )
     summary_canonical = json.dumps(
-        {k: summary[k] for k in sorted(summary)},
+        {k: summary[k] for k in sorted(canonical_summary_keys)},
         sort_keys=True,
     )
     sum_sha256 = hashlib.sha256(summary_canonical.encode()).hexdigest()
@@ -219,15 +225,59 @@ def check_against_manifest(actual: dict) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Equilibrium verification gate for --regenerate
+# ---------------------------------------------------------------------------
+
+def verify_before_regenerate(actual: dict) -> dict:
+    """Verify sampler equilibrium physics and Stage 1 ferromagnetic invariants.
+
+    Raises RuntimeError if any equilibrium or Stage 1 ferromagnetic check fails,
+    preventing ``--regenerate`` from overwriting ``frozen/`` or ``manifest.json``.
+    """
+    from topostream.simulate.equilibrium_gate import verify_equilibrium_gate
+
+    gate = verify_equilibrium_gate(repo_root=REPO_ROOT)
+    failures: list[str] = []
+    if not gate["passed"]:
+        failures.append(f"Equilibrium verification gate failed: {gate['checks']}")
+
+    c = actual["counts"]
+    helicity = float(c["helicity"])
+    n_vortices = int(c["n_vortex_tokens"])
+    if not (0.4 <= helicity <= 0.9):
+        failures.append(
+            f"Stage 1 helicity {helicity:.6f} outside ferromagnetic XY range [0.4, 0.9]"
+        )
+    if n_vortices > 20:
+        failures.append(
+            f"Stage 1 n_vortex_tokens={n_vortices} exceeds ferromagnetic bound (<= 20)"
+        )
+
+    if failures:
+        msg = "REFUSING TO REGENERATE GOLDEN ARTIFACTS:\n" + "\n".join(
+            f"  - {item}" for item in failures
+        )
+        raise RuntimeError(msg)
+
+    return gate
+
+
+# ---------------------------------------------------------------------------
 # Regenerate manifest hashes
 # ---------------------------------------------------------------------------
 
 def regenerate_manifest(actual: dict) -> None:
-    """Rewrite manifest.json hashes and overwrite frozen/ with current outputs."""
+    """Verify equilibrium physics, then rewrite manifest.json and frozen/."""
+    from datetime import datetime, timezone
     import shutil
+
+    gate = verify_before_regenerate(actual)
 
     with MANIFEST_PATH.open() as f:
         manifest = json.load(f)
+
+    manifest["created_at"] = datetime.now(timezone.utc).isoformat()
+    manifest["repo_commit"] = gate["source_commit"]
 
     manifest["hashes"]["spin_config_sha256"] = actual["spin_config_sha256"]
     manifest["hashes"]["tokens_jsonl_sha256"] = actual["tokens_jsonl_sha256"]
@@ -242,8 +292,16 @@ def regenerate_manifest(actual: dict) -> None:
     manifest["expected_scalars"]["helicity"] = c["helicity"]
     manifest["expected_scalars"]["helicity_err"] = c["helicity_err"]
 
+    manifest["verification"] = {
+        "equilibrium_gate_passed": True,
+        "verified_commit": gate["source_commit"],
+        "quarantined_commit": "47c368ee2158a82f80cf982d682cb87cafc59f2c",
+        "quarantine_provenance": "quarantine/provenance.json",
+    }
+
     with MANIFEST_PATH.open("w") as f:
         json.dump(manifest, f, indent=2)
+        f.write("\n")
     print(f"Manifest regenerated: {MANIFEST_PATH}")
 
     # Copy scratch outputs into frozen/ so they match the new manifest.
@@ -252,7 +310,7 @@ def regenerate_manifest(actual: dict) -> None:
         dst = FROZEN_DIR / src_file.name
         shutil.copy2(src_file, dst)
         print(f"  frozen/{src_file.name} updated")
-    print(f"Commit frozen/ and manifest.json together.")
+    print("Commit frozen/ and manifest.json together.")
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +333,11 @@ def main() -> None:
         ok = check_against_manifest(actual)
         sys.exit(0 if ok else 1)
     elif args.regenerate:
-        regenerate_manifest(actual)
+        try:
+            regenerate_manifest(actual)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            sys.exit(1)
 
 
 if __name__ == "__main__":

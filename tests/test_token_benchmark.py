@@ -436,3 +436,56 @@ class TestResultFormatting:
             "mean_confidence_cand", "match_tolerance_used",
         }
         assert required_keys.issubset(d.keys())
+
+
+class TestTokenBenchmarkProvenanceGate:
+    """Verify scripts/run_token_benchmark.py enforces commit & equilibrium provenance."""
+
+    def _load_script_module(self):
+        import importlib.util
+        from pathlib import Path
+
+        script_path = (
+            Path(__file__).resolve().parent.parent
+            / "scripts"
+            / "run_token_benchmark.py"
+        )
+        spec = importlib.util.spec_from_file_location("run_token_benchmark", script_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_validate_provenance_accepts_verified_record(self, tmp_path):
+        mod = self._load_script_module()
+        prov_path = tmp_path / "provenance.json"
+        prov_path.write_text(
+            json.dumps({"source_commit": "abc123", "equilibrium_gate_passed": True}),
+            encoding="utf-8",
+        )
+        loaded = mod.validate_benchmark_provenance(prov_path)
+        assert loaded["source_commit"] == "abc123"
+        assert loaded["equilibrium_gate_passed"] is True
+
+    def test_validate_provenance_rejects_failed_or_missing_gate(self, tmp_path):
+        import pytest
+
+        mod = self._load_script_module()
+        with pytest.raises(RuntimeError, match="Missing benchmark provenance"):
+            mod.validate_benchmark_provenance(tmp_path / "missing.json")
+
+        failed_path = tmp_path / "failed.json"
+        failed_path.write_text(
+            json.dumps({"source_commit": "abc123", "equilibrium_gate_passed": False}),
+            encoding="utf-8",
+        )
+        with pytest.raises(RuntimeError, match="equilibrium_gate_passed"):
+            mod.validate_benchmark_provenance(failed_path)
+
+        no_commit_path = tmp_path / "no_commit.json"
+        no_commit_path.write_text(
+            json.dumps({"equilibrium_gate_passed": True}),
+            encoding="utf-8",
+        )
+        with pytest.raises(RuntimeError, match="source_commit"):
+            mod.validate_benchmark_provenance(no_commit_path)

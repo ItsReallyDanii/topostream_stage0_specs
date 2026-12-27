@@ -145,7 +145,7 @@ def _metropolis_sweep_core(
         # Energy change: dE = −J Σ_nn [cos(θ_new − θ_k) − cos(θ_old − θ_k)]
         dE = 0.0
         for theta_k in (theta[ip, j], theta[im, j], theta[i, jp], theta[i, jm]):
-            dE += math.cos(theta_old - theta_k) - math.cos(theta_new - theta_k)
+            dE += math.cos(theta_new - theta_k) - math.cos(theta_old - theta_k)
         dE *= -J
 
         # Metropolis accept / reject
@@ -257,9 +257,8 @@ def _run_xy_sweeps(
             sum_c = cos_t[ip, j] + cos_t[im, j] + cos_t[i, jp] + cos_t[i, jm]
             sum_s = sin_t[ip, j] + sin_t[im, j] + sin_t[i, jp] + sin_t[i, jm]
 
-            # Match exact dE sign convention of _metropolis_sweep_core:
-            # dE = -J * sum_nn [cos(theta_old - theta_k) - cos(theta_new - theta_k)]
-            dE = -J * ((c_old - c_new) * sum_c + (s_old - s_new) * sum_s)
+            # Energy change: dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
+            dE = -J * ((c_new - c_old) * sum_c + (s_new - s_old) * sum_s)
 
             # Metropolis accept / reject
             accepted = False
@@ -276,7 +275,7 @@ def _run_xy_sweeps(
                 cos_t[i, j] = c_new
                 sin_t[i, j] = s_new
                 if track_energy:
-                    energy -= dE
+                    energy += dE
 
         if track_energy:
             energies_out[sweep] = energy / n_sites
@@ -392,25 +391,25 @@ def _metropolis_sweep_clock6_int(
         s_jp = state[i, jp]
         s_jm = state[i, jm]
 
-        # Energy change using existing sign convention
+        # Energy change: dE = -J * sum_nn [cos(s_new - s_k) - cos(s_old - s_k)]
         dE = (
-            (_COS_TABLE[s_old, s_ip] - _COS_TABLE[s_new, s_ip])
-            + (_COS_TABLE[s_old, s_im] - _COS_TABLE[s_new, s_im])
-            + (_COS_TABLE[s_old, s_jp] - _COS_TABLE[s_new, s_jp])
-            + (_COS_TABLE[s_old, s_jm] - _COS_TABLE[s_new, s_jm])
+            (_COS_TABLE[s_new, s_ip] - _COS_TABLE[s_old, s_ip])
+            + (_COS_TABLE[s_new, s_im] - _COS_TABLE[s_old, s_im])
+            + (_COS_TABLE[s_new, s_jp] - _COS_TABLE[s_old, s_jp])
+            + (_COS_TABLE[s_new, s_jm] - _COS_TABLE[s_old, s_jm])
         ) * (-J)
 
         # Metropolis accept / reject
         if dE < 0.0:
             state[i, j] = np.int8(s_new)
             if track_energy:
-                energy -= dE
+                energy += dE
         else:
             r2 = _xorshift_uniform(rng_state)
             if r2 < math.exp(-dE / T):
                 state[i, j] = np.int8(s_new)
                 if track_energy:
-                    energy -= dE
+                    energy += dE
 
     return energy
 

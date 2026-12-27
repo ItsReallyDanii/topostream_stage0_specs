@@ -1,7 +1,7 @@
 {
   "benchmark_name": "stage1_xy_single_sweep",
-  "created_at": "2026-03-05T23:02:27-06:00",
-  "repo_commit": "47c368ee2158a82f80cf982d682cb87cafc59f2c",
+  "created_at": "2026-12-27T11:37:41.381884+00:00",
+  "repo_commit": "3bf6737d1ef0002bd31b1567bbaac4328f28afa7",
   "parameters": {
     "model": "XY",
     "L": 16,
@@ -22,19 +22,25 @@
   "hashes": {
     "method": "sha256",
     "note": "spin_config hashed as big-endian float64 bytes; tokens_jsonl hashed as sort_keys canonical JSON lines UTF-8; summary hashed as sort_keys canonical JSON UTF-8",
-    "spin_config_sha256": "427280bdaed104bfbc9d4ca19fecf588f9e608bc249716db9dc3858ebcb4b2d2",
-    "tokens_jsonl_sha256": "00bc294f328c990b05512adca2e64ee50e3c0c914f3cb4bfac430565b8955588",
-    "summary_sha256": "e765422db47a2975e0735da1b375dd859614733fb334899c29d2d97e82e4db65"
+    "spin_config_sha256": "2dd2b5e3702c6944f62413a5fb809575d54f9e3867d0395b27ff174ba084b8e9",
+    "tokens_jsonl_sha256": "065f71f1abbf8fbc3c0ec06f1a3e0403f3dfb44c5ad0346b3e365c801fe7666c",
+    "summary_sha256": "cb6f3e3e097869e0ef5bff123a126c08c15ecad31d82e691cad061f220d9a51c"
   },
   "expected_counts": {
-    "n_vortex_tokens": 98,
-    "n_pair_tokens": 49,
+    "n_vortex_tokens": 2,
+    "n_pair_tokens": 1,
     "n_configs_thinned": 40,
     "f_paired": 1.0
   },
   "expected_scalars": {
-    "helicity": -0.78064293,
-    "helicity_err": 0.01272197,
+    "helicity": 0.6733479512761402,
+    "helicity_err": 0.012309890267762679,
     "note": "Helicity values stored as reference; tests allow tolerance of 1e-6 for float comparison."
+  },
+  "verification": {
+    "equilibrium_gate_passed": true,
+    "verified_commit": "3bf6737d1ef0002bd31b1567bbaac4328f28afa7",
+    "quarantined_commit": "47c368ee2158a82f80cf982d682cb87cafc59f2c",
+    "quarantine_provenance": "quarantine/provenance.json"
   }
 }

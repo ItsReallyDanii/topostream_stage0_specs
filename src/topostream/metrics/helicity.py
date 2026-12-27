@@ -108,7 +108,7 @@ def compute_helicity_ensemble(
 # Internals — Numba-compiled per-site accumulation, no temporary (L, L) arrays
 # ---------------------------------------------------------------------------
 
-@numba.njit
+@numba.njit(cache=True)
 def _helicity_single_numba(theta: np.ndarray, T: float, J: float) -> float:
     """Numba-compiled kernel for Υ on one configuration (SPEC_FORMULAE §4)."""
     L = theta.shape[0]

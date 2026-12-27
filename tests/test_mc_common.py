@@ -334,3 +334,116 @@ class TestSweepCoreAndEquivalence:
                 N_thin=0,
                 seed=42,
             )
+
+
+# ---------------------------------------------------------------------------
+# 6. Numba disk caching (cache=True) & read-only cache fallback
+# ---------------------------------------------------------------------------
+
+class TestNumbaDiskCache:
+    """Verify all 14 @numba.njit kernels enable disk caching and serialize cleanly."""
+
+    def test_all_14_kernels_enable_disk_cache(self):
+        from numba.core.caching import FunctionCache
+        from topostream.metrics.helicity import _helicity_single_numba
+
+        kernels = [
+            _wrap,
+            _xorshift_next,
+            _xorshift_uniform,
+            _xorshift_int,
+            _metropolis_sweep_core,
+            _total_energy,
+            _run_xy_sweeps,
+            _angle_to_state,
+            _angles_to_states,
+            _total_energy_int,
+            _metropolis_sweep_clock6_int,
+            _metropolis_sweep,
+            _metropolis_sweep_clock6,
+            _helicity_single_numba,
+        ]
+        assert len(kernels) == 14
+        for fn in kernels:
+            assert isinstance(fn, numba.core.registry.CPUDispatcher)
+            assert isinstance(fn._cache, FunctionCache), (
+                f"{fn.__name__} does not have cache=True enabled"
+            )
+
+    def test_cold_vs_warm_cache_bit_for_bit_and_globals_serialization(self, tmp_path):
+        import os
+
+        cache_dir = tmp_path / "numba_cache"
+        cache_dir.mkdir()
+        env = os.environ.copy()
+        env["NUMBA_CACHE_DIR"] = str(cache_dir)
+
+        probe = (
+            "from topostream.simulate.xy_numba import run_xy, metropolis_sweep, init_config, _metropolis_sweep\n"
+            "from topostream.simulate.clock6_numba import run_clock6, metropolis_sweep_clock6, init_config_clock6, _metropolis_sweep_clock6\n"
+            "from topostream.simulate import _mc_common\n"
+            "from topostream.metrics import helicity\n"
+            "r_xy = run_xy(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
+            "r_c6 = run_clock6(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
+            "_, e_xy = metropolis_sweep(init_config(8, 42), 0.9, 1.0, 42)\n"
+            "_, e_c6 = metropolis_sweep_clock6(init_config_clock6(8, 42), 0.9, 1.0, 42)\n"
+            "hits = sum(sum(fn.stats.cache_hits.values()) for fn in (\n"
+            "    _mc_common._run_xy_sweeps, _mc_common._total_energy,\n"
+            "    _mc_common._angles_to_states, _mc_common._total_energy_int,\n"
+            "    _mc_common._metropolis_sweep_clock6_int, _metropolis_sweep,\n"
+            "    _metropolis_sweep_clock6, helicity._helicity_single_numba,\n"
+            "))\n"
+            "misses = sum(sum(fn.stats.cache_misses.values()) for fn in (\n"
+            "    _mc_common._run_xy_sweeps, _mc_common._total_energy,\n"
+            "    _mc_common._angles_to_states, _mc_common._total_energy_int,\n"
+            "    _mc_common._metropolis_sweep_clock6_int, _metropolis_sweep,\n"
+            "    _metropolis_sweep_clock6, helicity._helicity_single_numba,\n"
+            "))\n"
+            "print(f\"{r_xy['helicity']!r}|{r_c6['helicity']!r}|{e_xy!r}|{e_c6!r}|{hits}|{misses}\")\n"
+        )
+        cold = subprocess.check_output([sys.executable, "-c", probe], env=env, text=True).strip()
+        warm = subprocess.check_output([sys.executable, "-c", probe], env=env, text=True).strip()
+
+        c_xy, c_c6, c_exy, c_ec6, c_hits, c_misses = cold.split("|")
+        w_xy, w_c6, w_exy, w_ec6, w_hits, w_misses = warm.split("|")
+
+        assert c_xy == w_xy
+        assert c_c6 == w_c6
+        assert c_exy == w_exy
+        assert c_ec6 == w_ec6
+        assert int(c_hits) == 0
+        assert int(w_hits) == 8
+        assert int(w_misses) == 0
+
+    def test_readonly_numba_cache_dir_succeeds(self, tmp_path):
+        import os
+        import stat
+
+        ro_dir = tmp_path / "ro_cache"
+        ro_dir.mkdir()
+        os.chmod(ro_dir, stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            env = os.environ.copy()
+            env["NUMBA_CACHE_DIR"] = str(ro_dir)
+            probe = (
+                "from topostream.simulate.xy_numba import run_xy\n"
+                "from topostream.simulate.clock6_numba import run_clock6\n"
+                "r_xy = run_xy(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
+                "r_c6 = run_clock6(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)\n"
+                "print(f\"{r_xy['helicity']!r}|{r_c6['helicity']!r}\")\n"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", probe],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            assert res.returncode == 0, f"Read-only cache run failed: {res.stderr}"
+            ro_xy, ro_c6 = res.stdout.strip().split("|")
+            ref_xy = run_xy(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)
+            ref_c6 = run_clock6(L=8, T=0.9, J=1.0, N_equil=2, N_meas=4, N_thin=2, seed=42)
+            assert ro_xy == repr(ref_xy["helicity"])
+            assert ro_c6 == repr(ref_c6["helicity"])
+        finally:
+            os.chmod(ro_dir, stat.S_IRWXU)
+

@@ -3,10 +3,10 @@
   "L": 16,
   "T": 0.9,
   "seed": 42,
-  "n_vortices": 98,
-  "n_pairs": 49,
+  "n_vortices": 2,
+  "n_pairs": 1,
   "f_paired": 1.0,
-  "upsilon": -0.7806429306258496,
-  "upsilon_err": 0.012721968651374796,
+  "upsilon": 0.6733479512761402,
+  "upsilon_err": 0.012309890267762679,
   "r_max_used": 4.0
 }

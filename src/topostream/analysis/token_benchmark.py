@@ -24,10 +24,11 @@ No raw arrays, no theta fields, no producer-specific knowledge.
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from topostream.extract.pairing import minimum_image_distance
 
 
 # ---------------------------------------------------------------------------
@@ -161,16 +162,6 @@ def extract_pair_set(tokens: list[dict]) -> list[PairRecord]:
 # Spatial matching (minimum-image distance, same-charge only)
 # ---------------------------------------------------------------------------
 
-def _minimum_image_distance(
-    x1: float, y1: float, x2: float, y2: float, L: int,
-) -> float:
-    """Minimum-image PBC distance on an L×L lattice."""
-    dx = abs(x1 - x2)
-    dy = abs(y1 - y2)
-    rx = min(dx, L - dx)
-    ry = min(dy, L - dy)
-    return math.sqrt(rx * rx + ry * ry)
-
 
 def match_vortex_sets(
     ref: list[VortexRecord],
@@ -216,7 +207,7 @@ def match_vortex_sets(
         pairs: list[tuple[float, int, int]] = []
         for i, rv in enumerate(ref_c):
             for j, cv in enumerate(cand_c):
-                d = _minimum_image_distance(rv.x, rv.y, cv.x, cv.y, L)
+                d = minimum_image_distance(rv.x, rv.y, cv.x, cv.y, L)
                 if d <= tol:
                     pairs.append((d, i, j))
 

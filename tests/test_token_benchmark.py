@@ -26,7 +26,6 @@ from topostream.analysis.token_benchmark import (
     ComparisonResult,
     MatchResult,
     VortexRecord,
-    _minimum_image_distance,
     compare_token_streams,
     extract_pair_set,
     extract_vortex_set,
@@ -34,6 +33,7 @@ from topostream.analysis.token_benchmark import (
     match_vortex_sets,
     result_to_dict,
 )
+from topostream.extract.pairing import minimum_image_distance
 
 
 # ---------------------------------------------------------------------------
@@ -128,12 +128,12 @@ class TestTokenLoading:
 class TestSpatialMatching:
 
     def test_pbc_distance_simple(self):
-        d = _minimum_image_distance(0.5, 0.5, 1.5, 0.5, 16)
+        d = minimum_image_distance(0.5, 0.5, 1.5, 0.5, 16)
         assert abs(d - 1.0) < 1e-10
 
     def test_pbc_distance_wraps(self):
         # Distance across PBC boundary: should be 1.0, not 15.0
-        d = _minimum_image_distance(0.5, 0.5, 15.5, 0.5, 16)
+        d = minimum_image_distance(0.5, 0.5, 15.5, 0.5, 16)
         assert abs(d - 1.0) < 1e-10
 
     def test_exact_match_recall_precision(self):

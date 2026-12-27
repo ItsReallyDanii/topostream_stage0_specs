@@ -27,6 +27,9 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
+from topostream.extract.pairing import minimum_image_distance
+from topostream.io.json_utils import json_default
+
 logger = logging.getLogger(__name__)
 
 # Default match tolerance in plaquette (lattice) units.
@@ -161,7 +164,7 @@ def aggregate_results_dir(
             results_dir, f"aggregate_{model}_{L}x{L}_T{T:.4f}.json",
         )
         with agg_file.open("w") as f:
-            json.dump(summary, f, indent=2, default=_json_default)
+            json.dump(summary, f, indent=2, default=json_default)
         logger.info("Wrote aggregate: %s", agg_file.name)
 
         # Update per-seed token files with real confidence values.
@@ -217,22 +220,8 @@ def compute_condition_aggregate(
     )
 
     # --- B) Per-vortex confidence via consensus clustering ---
-    # Collect all vortex positions across seeds, separated by charge.
-    all_vortices: list[dict] = []
-    for seed in seeds:
-        for tok in seeds_dict[seed]:
-            v = tok["vortex"]
-            all_vortices.append({
-                "x": v["x"],
-                "y": v["y"],
-                "charge": v["charge"],
-                "strength": v["strength"],
-                "seed": seed,
-                "id": v["id"],
-            })
-
-    consensus = _build_consensus_clusters(
-        all_vortices, L=L, match_tolerance=match_tolerance, N_seeds=N_seeds,
+    consensus = compute_per_vortex_confidence(
+        seeds_dict, L=L, match_tolerance=match_tolerance,
     )
 
     return {
@@ -278,24 +267,6 @@ def compute_per_vortex_confidence(
     return _build_consensus_clusters(
         all_vortices, L=L, match_tolerance=match_tolerance, N_seeds=N_seeds,
     )
-
-
-def minimum_image_distance(
-    px: float, py: float, qx: float, qy: float, L: int,
-) -> float:
-    """Minimum-image pair separation on an L×L PBC lattice (SPEC_FORMULAE §5).
-
-        r_x = min(|px − qx|, L − |px − qx|)
-        r_y = min(|py − qy|, L − |py − qy|)
-        r   = sqrt(r_x² + r_y²)
-
-    Public so tests can verify PBC wrap logic directly.
-    """
-    dx = abs(px - qx)
-    dy = abs(py - qy)
-    rx = min(dx, L - dx)
-    ry = min(dy, L - dy)
-    return math.sqrt(rx * rx + ry * ry)
 
 
 # ---------------------------------------------------------------------------
@@ -525,7 +496,7 @@ def _update_token_files(
 
         with dst_file.open("w") as f:
             for tok in tokens:
-                f.write(json.dumps(tok, default=_json_default) + "\n")
+                f.write(json.dumps(tok, default=json_default) + "\n")
 
 
 def _find_best_confidence(
@@ -548,15 +519,3 @@ def _find_best_confidence(
             best_conf = c["confidence"]
 
     return best_conf
-
-
-def _json_default(obj: Any) -> Any:
-    if isinstance(obj, np.integer):
-        return int(obj)
-    if isinstance(obj, np.floating):
-        return float(obj)
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    if isinstance(obj, set):
-        return sorted(obj)
-    raise TypeError(f"Object of type {type(obj)} is not JSON serializable")

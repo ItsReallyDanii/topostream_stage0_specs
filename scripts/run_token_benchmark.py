@@ -39,9 +39,7 @@ from topostream.analysis.token_benchmark import (
     format_results_table,
     result_to_dict,
 )
-from topostream.extract.pairing import pair_vortices
-from topostream.extract.vortices import extract_vortices
-from topostream.io.schema_validate import validate_token
+from topostream.extract.pairing import extract_and_pair_tokens
 from topostream.map.adapters import vector_map_to_theta
 from topostream.map.forward_models import add_noise, apply_blur, mask_nan, to_vector_map
 from topostream.simulate.xy_numba import run_xy
@@ -129,16 +127,7 @@ def _generate_pipeline_tokens(
     r_max: float,
 ) -> list[dict]:
     """Run extraction + pairing on a theta field and return all tokens."""
-    vortex_tokens = extract_vortices(theta, provenance)
-    vortices = [t for t in vortex_tokens if t["vortex"]["charge"] == +1]
-    antivortices = [t for t in vortex_tokens if t["vortex"]["charge"] == -1]
-    pair_result = pair_vortices(
-        vortices, antivortices, provenance["L"],
-        r_max=r_max, provenance=provenance,
-    )
-    all_tokens = vortex_tokens + pair_result["pairs"]
-    for tok in all_tokens:
-        validate_token(tok)
+    _, _, all_tokens = extract_and_pair_tokens(theta, provenance, r_max=r_max)
     return all_tokens
 
 

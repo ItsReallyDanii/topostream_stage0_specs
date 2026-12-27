@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -85,7 +86,7 @@ def pair_vortices(
         v = v_tok["vortex"]
         for j, a_tok in enumerate(antivortices):
             a = a_tok["vortex"]
-            cost[i, j] = _minimum_image_distance(
+            cost[i, j] = minimum_image_distance(
                 v["x"], v["y"], a["x"], a["y"], L,
             )
 
@@ -148,11 +149,7 @@ def pair_vortices(
     }
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-def _minimum_image_distance(
+def minimum_image_distance(
     px: float, py: float, qx: float, qy: float, L: int,
 ) -> float:
     """Minimum-image pair separation on an L×L PBC lattice (SPEC_FORMULAE §5).
@@ -166,6 +163,41 @@ def _minimum_image_distance(
     rx = min(dx, L - dx)
     ry = min(dy, L - dy)
     return math.sqrt(rx * rx + ry * ry)
+
+
+def extract_and_pair_tokens(
+    theta: np.ndarray,
+    provenance: dict[str, Any],
+    *,
+    L: int | None = None,
+    r_max: float | None = None,
+    on_validation_error: Callable[[int, dict, Exception], None] | None = None,
+) -> tuple[list[dict], dict, list[dict]]:
+    """Extract vortices, pair opposite charges, and schema-validate all tokens."""
+    from topostream.extract.vortices import extract_vortices
+    from topostream.io.schema_validate import validate_token
+
+    lattice_L = provenance["L"] if L is None else L
+    vortex_tokens = extract_vortices(theta, provenance)
+    vortices = [t for t in vortex_tokens if t["vortex"]["charge"] == +1]
+    antivortices = [t for t in vortex_tokens if t["vortex"]["charge"] == -1]
+    pair_result = pair_vortices(
+        vortices, antivortices, lattice_L, r_max=r_max, provenance=provenance,
+    )
+    all_tokens = vortex_tokens + pair_result["pairs"]
+    for i, tok in enumerate(all_tokens):
+        try:
+            validate_token(tok)
+        except Exception as e:
+            if on_validation_error is not None:
+                on_validation_error(i, tok, e)
+            raise
+    return vortex_tokens, pair_result, all_tokens
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
 
 
 def _make_pair_token(

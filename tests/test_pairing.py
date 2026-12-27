@@ -23,7 +23,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from topostream.extract.pairing import pair_vortices, _minimum_image_distance
+from topostream.extract.pairing import pair_vortices, minimum_image_distance
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -458,30 +458,30 @@ class TestMinimumImageDistance:
 
     def test_straight_distance(self):
         # No wrapping needed
-        r = _minimum_image_distance(0.5, 0.5, 3.5, 0.5, 32)
+        r = minimum_image_distance(0.5, 0.5, 3.5, 0.5, 32)
         assert r == pytest.approx(3.0)
 
     def test_pbc_wrapping_x(self):
         # |30.5 - 0.5| = 30; L - 30 = 2  → r_x = 2
-        r = _minimum_image_distance(0.5, 0.5, 30.5, 0.5, 32)
+        r = minimum_image_distance(0.5, 0.5, 30.5, 0.5, 32)
         assert r == pytest.approx(2.0)
 
     def test_pbc_wrapping_y(self):
-        r = _minimum_image_distance(0.5, 0.5, 0.5, 31.5, 32)
+        r = minimum_image_distance(0.5, 0.5, 0.5, 31.5, 32)
         assert r == pytest.approx(1.0)
 
     def test_pbc_wrapping_both(self):
-        r = _minimum_image_distance(0.5, 0.5, 30.5, 31.5, 32)
+        r = minimum_image_distance(0.5, 0.5, 30.5, 31.5, 32)
         expected = math.sqrt(2.0**2 + 1.0**2)
         assert r == pytest.approx(expected)
 
     def test_same_point(self):
-        r = _minimum_image_distance(5.5, 5.5, 5.5, 5.5, 32)
+        r = minimum_image_distance(5.5, 5.5, 5.5, 5.5, 32)
         assert r == pytest.approx(0.0)
 
     def test_half_lattice(self):
         # Maximum minimum-image distance along one axis = L/2
-        r = _minimum_image_distance(0.5, 0.5, 16.5, 0.5, 32)
+        r = minimum_image_distance(0.5, 0.5, 16.5, 0.5, 32)
         assert r == pytest.approx(16.0)
 
 

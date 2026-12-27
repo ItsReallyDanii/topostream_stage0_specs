@@ -44,6 +44,8 @@ python -m pytest tests/test_benchmark_stage1.py -v
 ./scripts/sync_main_ruleset.sh --check --allow-unverified-auto-merge
 ```
 
+- `Ruleset Drift Audit` (`.github/workflows/ruleset-drift-audit.yml`) runs automatically on `pull_request` targeting `main` (running `--check-local`) and on `push` to `main` (running `--check --allow-unverified-auto-merge`) when `.github/rulesets/main.json`, `.github/workflows/ci.yml`, `.github/workflows/ruleset-drift-audit.yml`, or `scripts/sync_main_ruleset.sh` changes, in addition to its daily `schedule` and manual `workflow_dispatch` triggers.
+
 ## Guardrails
 
 - Keep `.github/rulesets/main.json` aligned with `.github/workflows/ci.yml` whenever CI job names change; a name mismatch blocks all merges to `main`.

@@ -320,11 +320,14 @@ def _build_consensus_clusters(
         if not candidates:
             continue
 
-        coords = _wrap_periodic_coords(
-            np.array([(v["x"], v["y"]) for v in candidates], dtype=np.float64),
-            box_L,
-        )
-        tree = cKDTree(coords, boxsize=[box_L, box_L])
+        all_neighbors = None
+        if match_tolerance >= 0.0:
+            coords = _wrap_periodic_coords(
+                np.array([(v["x"], v["y"]) for v in candidates], dtype=np.float64),
+                box_L,
+            )
+            tree = cKDTree(coords, boxsize=[box_L, box_L])
+            all_neighbors = tree.query_ball_point(coords, r=search_r)
         assigned = [False] * len(candidates)
 
         for i, cand in enumerate(candidates):
@@ -332,17 +335,21 @@ def _build_consensus_clusters(
                 continue
 
             # Start a new cluster with this vortex as the ANCHOR.
-            cluster_members = [cand]
             assigned[i] = True
             member_seeds = {cand["seed"]}
+            sum_x = float(cand["x"])
+            sum_y = float(cand["y"])
+            sum_strength = float(cand["strength"])
+            n_members = 1
 
             # Anchor position — fixed for matching (never updated).
             ax, ay = cand["x"], cand["y"]
 
             # Find matches from other seeds against the anchor.
-            if match_tolerance >= 0.0:
-                neighbor_indices = tree.query_ball_point(coords[i], r=search_r)
-                neighbor_indices.sort()
+            if all_neighbors is not None:
+                neighbor_indices = all_neighbors[i]
+                if len(neighbor_indices) > 1:
+                    neighbor_indices.sort()
                 for j in neighbor_indices:
                     if j <= i or assigned[j]:
                         continue
@@ -352,16 +359,19 @@ def _build_consensus_clusters(
                         continue
                     dist = minimum_image_distance(ax, ay, other["x"], other["y"], L)
                     if dist <= match_tolerance:
-                        cluster_members.append(other)
+                        sum_x += float(other["x"])
+                        sum_y += float(other["y"])
+                        sum_strength += float(other["strength"])
+                        n_members += 1
                         assigned[j] = True
                         member_seeds.add(other["seed"])
 
-            confidence = len(cluster_members) / N_seeds
-            mean_strength = float(np.mean([m["strength"] for m in cluster_members]))
+            confidence = n_members / N_seeds
+            mean_strength = sum_strength / n_members
 
             # Compute mean position for output only (does not affect matching).
-            mean_x = float(np.mean([m["x"] for m in cluster_members]))
-            mean_y = float(np.mean([m["y"] for m in cluster_members]))
+            mean_x = sum_x / n_members
+            mean_y = sum_y / n_members
 
             clusters.append({
                 "x": mean_x,
@@ -369,7 +379,7 @@ def _build_consensus_clusters(
                 "charge": charge_val,
                 "strength": mean_strength,
                 "confidence": confidence,
-                "n_detections": len(cluster_members),
+                "n_detections": n_members,
                 "detection_seeds": sorted(member_seeds),
             })
 

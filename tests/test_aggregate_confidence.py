@@ -1131,3 +1131,192 @@ class TestPathTraversalProtection:
         assert proc.returncode != 0
         assert not (tmp_path / "escaped_canary_16x16_T1.0000.json").exists()
 
+
+# ---------------------------------------------------------------------------
+# Tests: Batched periodic cKDTree queries & scalar cluster means
+# ---------------------------------------------------------------------------
+
+class TestBatchedQueryAndScalarMeans:
+    """Verify batched query_ball_point and scalar means match brute force and avoid regressions."""
+
+    @staticmethod
+    def _seeds_dict_to_vortices(seeds_dict: dict[int, list[dict]]) -> list[dict]:
+        all_vortices: list[dict] = []
+        for seed in sorted(seeds_dict.keys()):
+            for tok in seeds_dict[seed]:
+                v = tok["vortex"]
+                all_vortices.append({
+                    "x": v["x"],
+                    "y": v["y"],
+                    "charge": v["charge"],
+                    "strength": v["strength"],
+                    "seed": seed,
+                    "id": v["id"],
+                })
+        return all_vortices
+
+    def test_periodic_wrap_parity_with_bruteforce(self):
+        """Periodic wraps across x, y, and corners match brute force exactly."""
+        from topostream.aggregate.confidence import _build_consensus_clusters
+
+        L = 16
+        seeds_dict = {
+            42: [
+                make_vortex_token(0.1, 0.2, +1, seed=42, L=L),
+                make_vortex_token(15.8, 7.5, -1, seed=42, L=L),
+                make_vortex_token(8.0, 15.9, +1, seed=42, L=L),
+            ],
+            43: [
+                make_vortex_token(15.9, 15.8, +1, seed=43, L=L),
+                make_vortex_token(0.2, 7.6, -1, seed=43, L=L),
+                make_vortex_token(8.1, 0.1, +1, seed=43, L=L),
+            ],
+            44: [
+                make_vortex_token(0.0, 15.9, +1, seed=44, L=L),
+                make_vortex_token(15.7, 7.4, -1, seed=44, L=L),
+            ],
+        }
+        vortices = self._seeds_dict_to_vortices(seeds_dict)
+        ref = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=1.0)
+        opt = _build_consensus_clusters(vortices, L=L, match_tolerance=1.0, N_seeds=len(seeds_dict))
+        assert opt == ref
+
+    def test_negative_and_zero_match_tolerance_parity(self, monkeypatch):
+        """Negative tolerance skips cKDTree and emits singletons; zero tolerance matches exact positions."""
+        from topostream.aggregate import confidence as conf_mod
+        from topostream.aggregate.confidence import _build_consensus_clusters
+
+        L = 16
+        seeds_dict = {
+            42: [
+                make_vortex_token(4.0, 4.0, +1, seed=42, L=L),
+                make_vortex_token(10.0, 10.0, -1, seed=42, L=L),
+            ],
+            43: [
+                make_vortex_token(4.0, 4.0, +1, seed=43, L=L),
+                make_vortex_token(10.2, 10.0, -1, seed=43, L=L),
+            ],
+        }
+        vortices = self._seeds_dict_to_vortices(seeds_dict)
+
+        # Zero tolerance matches identical coordinates only.
+        ref_zero = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=0.0)
+        opt_zero = _build_consensus_clusters(vortices, L=L, match_tolerance=0.0, N_seeds=len(seeds_dict))
+        assert opt_zero == ref_zero
+        assert len(opt_zero) == 3
+
+        # Negative tolerance must skip cKDTree setup and emit one singleton per vortex.
+        def _fail_ckdtree(*args, **kwargs):
+            raise AssertionError("cKDTree must not be constructed when match_tolerance < 0.0")
+
+        monkeypatch.setattr(conf_mod, "cKDTree", _fail_ckdtree)
+        ref_neg = _bruteforce_consensus_clusters(seeds_dict, L=L, match_tolerance=-0.5)
+        opt_neg = _build_consensus_clusters(vortices, L=L, match_tolerance=-0.5, N_seeds=len(seeds_dict))
+        assert opt_neg == ref_neg
+        assert len(opt_neg) == 4
+        assert all(c["n_detections"] == 1 for c in opt_neg)
+
+        # Integer input coordinates still produce Python float values.
+        int_vortices = [
+            {"x": 3, "y": 5, "charge": +1, "strength": 1, "seed": 42, "id": "v0"},
+            {"x": 7, "y": 9, "charge": -1, "strength": 2, "seed": 43, "id": "v1"},
+        ]
+        int_clusters = _build_consensus_clusters(int_vortices, L=L, match_tolerance=-1.0, N_seeds=2)
+        for c in int_clusters:
+            assert type(c["x"]) is float
+            assert type(c["y"]) is float
+            assert type(c["strength"]) is float
+            assert type(c["confidence"]) is float
+
+    def test_duplicate_seeds_and_single_seed_parity(self):
+        """Duplicate detections within a seed do not merge; single-seed inputs match brute force."""
+        from topostream.aggregate.confidence import _build_consensus_clusters
+
+        L = 16
+        # Duplicate seeds: seed 42 has two +1 vortices within 0.2 of each other,
+        # and seed 43 has two +1 vortices near them. Each seed contributes at most once per cluster.
+        dup_seeds = {
+            42: [
+                make_vortex_token(5.0, 5.0, +1, seed=42, L=L),
+                make_vortex_token(5.2, 5.0, +1, seed=42, L=L),
+            ],
+            43: [
+                make_vortex_token(5.1, 5.1, +1, seed=43, L=L),
+                make_vortex_token(5.3, 5.1, +1, seed=43, L=L),
+            ],
+        }
+        dup_vortices = self._seeds_dict_to_vortices(dup_seeds)
+        ref_dup = _bruteforce_consensus_clusters(dup_seeds, L=L, match_tolerance=1.0)
+        opt_dup = _build_consensus_clusters(dup_vortices, L=L, match_tolerance=1.0, N_seeds=len(dup_seeds))
+        assert opt_dup == ref_dup
+        assert len(opt_dup) == 2
+        assert all(c["n_detections"] == 2 for c in opt_dup)
+        assert all(c["detection_seeds"] == [42, 43] for c in opt_dup)
+
+        # Single-seed input with nearby vortices: none should merge with each other.
+        single_seed = {
+            42: [
+                make_vortex_token(2.0, 2.0, +1, seed=42, L=L),
+                make_vortex_token(2.1, 2.0, +1, seed=42, L=L),
+                make_vortex_token(10.0, 10.0, -1, seed=42, L=L),
+            ],
+        }
+        single_vortices = self._seeds_dict_to_vortices(single_seed)
+        ref_single = _bruteforce_consensus_clusters(single_seed, L=L, match_tolerance=1.0)
+        opt_single = _build_consensus_clusters(single_vortices, L=L, match_tolerance=1.0, N_seeds=1)
+        assert opt_single == ref_single
+        assert len(opt_single) == 3
+        assert all(c["n_detections"] == 1 and c["confidence"] == 1.0 for c in opt_single)
+
+    def test_single_batched_query_per_charge_group_and_no_np_mean(self, monkeypatch):
+        """Regression: query_ball_point runs once per non-empty charge group and np.mean is not called."""
+        from scipy.spatial import cKDTree as RealCKDTree
+        from topostream.aggregate import confidence as conf_mod
+        from topostream.aggregate.confidence import _build_consensus_clusters
+
+        query_calls: list[tuple[int, int]] = []
+
+        class CountingCKDTree:
+            def __init__(self, data, *args, **kwargs):
+                self._tree = RealCKDTree(data, *args, **kwargs)
+
+            def query_ball_point(self, x, r, *args, **kwargs):
+                arr = np.asarray(x)
+                query_calls.append(arr.shape)
+                return self._tree.query_ball_point(x, r, *args, **kwargs)
+
+        def _forbid_np_mean(*args, **kwargs):
+            raise AssertionError("np.mean must not be called inside _build_consensus_clusters")
+
+        monkeypatch.setattr(conf_mod, "cKDTree", CountingCKDTree)
+        monkeypatch.setattr(conf_mod.np, "mean", _forbid_np_mean)
+
+        L = 16
+        # Both +1 (4 vortices) and -1 (3 vortices) non-empty -> 2 batched calls total.
+        vortices_both = [
+            {"x": 1.0, "y": 1.0, "charge": +1, "strength": 1.0, "seed": 42, "id": "p0"},
+            {"x": 1.2, "y": 1.0, "charge": +1, "strength": 1.1, "seed": 43, "id": "p1"},
+            {"x": 8.0, "y": 8.0, "charge": +1, "strength": 0.9, "seed": 42, "id": "p2"},
+            {"x": 8.1, "y": 8.2, "charge": +1, "strength": 1.0, "seed": 43, "id": "p3"},
+            {"x": 3.0, "y": 3.0, "charge": -1, "strength": 1.0, "seed": 42, "id": "m0"},
+            {"x": 3.1, "y": 3.0, "charge": -1, "strength": 1.2, "seed": 43, "id": "m1"},
+            {"x": 12.0, "y": 12.0, "charge": -1, "strength": 0.8, "seed": 42, "id": "m2"},
+        ]
+        clusters_both = _build_consensus_clusters(vortices_both, L=L, match_tolerance=1.0, N_seeds=2)
+        assert len(clusters_both) == 4
+        assert query_calls == [(4, 2), (3, 2)]
+
+        # Only +1 charge group non-empty -> 1 batched call total.
+        query_calls.clear()
+        vortices_pos_only = [v for v in vortices_both if v["charge"] == +1]
+        clusters_pos = _build_consensus_clusters(vortices_pos_only, L=L, match_tolerance=1.0, N_seeds=2)
+        assert len(clusters_pos) == 2
+        assert query_calls == [(4, 2)]
+
+        # Negative tolerance -> 0 query calls.
+        query_calls.clear()
+        clusters_neg = _build_consensus_clusters(vortices_both, L=L, match_tolerance=-1.0, N_seeds=2)
+        assert len(clusters_neg) == len(vortices_both)
+        assert query_calls == []
+
+

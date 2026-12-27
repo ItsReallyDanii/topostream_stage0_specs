@@ -211,7 +211,7 @@ def _fast_validate_canonical(token: Any) -> bool:
     return True
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _get_validator(schema_path: Path) -> Any:
     with schema_path.open() as f:
         schema = json.load(f)

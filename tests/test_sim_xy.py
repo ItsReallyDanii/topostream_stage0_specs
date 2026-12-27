@@ -24,13 +24,15 @@ import numba
 import numpy as np
 import pytest
 
+from topostream.simulate._mc_common import (
+    _run_xy_sweeps,
+    _total_energy,
+)
 from topostream.simulate.xy_numba import (
     run_xy,
     init_config,
     metropolis_sweep,
     _metropolis_sweep,
-    _total_energy,
-    _run_xy_sweeps,
     _make_rng_state,
     _STEP_SIZE,
 )

@@ -8,7 +8,7 @@ and ``metrics/clock.py``.
 Covers:
   - Shared PRNG helpers (``_make_rng_state``, ``_xorshift_next``,
     ``_xorshift_uniform``, ``_xorshift_int``)
-  - Normative angle wrapping (``_wrap``) and clock projection (``_project_clock6``)
+  - Normative angle wrapping (``_wrap``)
   - Thermalization checks (``_check_thermalization``)
   - Numba ``CPUDispatcher`` checks on ``_metropolis_sweep_core`` and wrappers
   - Shared ``CLOCK6_ALLOWED_ANGLES`` constant without importing ``numba`` in
@@ -33,7 +33,6 @@ import pytest
 
 from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
 from topostream.simulate._mc_common import (
-    _EMPTY_ALLOWED,
     _STEP_SIZE,
     _angle_to_state,
     _angles_to_states,
@@ -41,7 +40,6 @@ from topostream.simulate._mc_common import (
     _make_rng_state,
     _metropolis_sweep_clock6_int,
     _metropolis_sweep_core,
-    _project_clock6,
     _run_mc,
     _run_xy_sweeps,
     _total_energy,
@@ -65,15 +63,12 @@ from topostream.simulate.xy_numba import (
 
 
 # ---------------------------------------------------------------------------
-# 1. Normative angle wrapping & Clock6 projection
+# 1. Normative angle wrapping
 # ---------------------------------------------------------------------------
 
-class TestWrapAndProjection:
+class TestWrap:
     def test_wrap_is_jitted(self):
         assert isinstance(_wrap, numba.core.registry.CPUDispatcher)
-
-    def test_project_clock6_is_jitted(self):
-        assert isinstance(_project_clock6, numba.core.registry.CPUDispatcher)
 
     @pytest.mark.parametrize("angle", [-3.0, -1.5, 0.0, 1.5, 3.0])
     def test_wrap_identity_in_range(self, angle: float):
@@ -90,14 +85,6 @@ class TestWrapAndProjection:
     def test_wrap_multiples_of_two_pi(self):
         assert _wrap(2.0 * math.pi) == pytest.approx(0.0, abs=1e-12)
         assert _wrap(-4.0 * math.pi) == pytest.approx(0.0, abs=1e-12)
-
-    def test_project_clock6_snaps_to_nearest_allowed(self):
-        for ang in CLOCK6_ALLOWED_ANGLES:
-            # Perturb slightly and confirm it snaps back to the same state
-            snapped = _project_clock6(_wrap(float(ang) + 0.1), CLOCK6_ALLOWED_ANGLES)
-            assert snapped == float(ang)
-            snapped_neg = _project_clock6(_wrap(float(ang) - 0.1), CLOCK6_ALLOWED_ANGLES)
-            assert snapped_neg == float(ang)
 
 
 # ---------------------------------------------------------------------------
@@ -232,25 +219,7 @@ class TestSweepCoreAndEquivalence:
         for _ in range(10):
             e_wrap = _metropolis_sweep(theta_wrap, L, T, J, rng_wrap, _STEP_SIZE)
             e_core = _metropolis_sweep_core(
-                theta_core, L, T, J, rng_core, _STEP_SIZE, False, _EMPTY_ALLOWED
-            )
-            assert e_wrap == e_core
-            np.testing.assert_array_equal(theta_wrap, theta_core)
-            np.testing.assert_array_equal(rng_wrap, rng_core)
-
-    def test_clock6_wrapper_matches_core_bit_for_bit(self):
-        L, T, J, seed = 8, 0.9, 1.0, 42
-        theta_wrap = init_config_clock6(L, seed)
-        theta_core = theta_wrap.copy()
-        rng_wrap = _make_rng_state(seed)
-        rng_core = _make_rng_state(seed)
-
-        for _ in range(10):
-            e_wrap = _metropolis_sweep_clock6(
-                theta_wrap, L, T, J, rng_wrap, _STEP_SIZE, _ALLOWED_ANGLES
-            )
-            e_core = _metropolis_sweep_core(
-                theta_core, L, T, J, rng_core, _STEP_SIZE, True, _ALLOWED_ANGLES
+                theta_core, L, T, J, rng_core, _STEP_SIZE
             )
             assert e_wrap == e_core
             np.testing.assert_array_equal(theta_wrap, theta_core)
@@ -372,9 +341,9 @@ class TestSweepCoreAndEquivalence:
 # ---------------------------------------------------------------------------
 
 class TestNumbaDiskCache:
-    """Verify all 15 @numba.njit kernels enable disk caching and serialize cleanly."""
+    """Verify all 14 @numba.njit kernels enable disk caching and serialize cleanly."""
 
-    def test_all_15_kernels_enable_disk_cache(self):
+    def test_all_14_kernels_enable_disk_cache(self):
         from numba.core.caching import FunctionCache
         from topostream.metrics.helicity import _helicity_single_numba
 
@@ -383,7 +352,6 @@ class TestNumbaDiskCache:
             _xorshift_next,
             _xorshift_uniform,
             _xorshift_int,
-            _project_clock6,
             _metropolis_sweep_core,
             _total_energy,
             _run_xy_sweeps,
@@ -395,7 +363,7 @@ class TestNumbaDiskCache:
             _metropolis_sweep_clock6,
             _helicity_single_numba,
         ]
-        assert len(kernels) == 15
+        assert len(kernels) == 14
         for fn in kernels:
             assert isinstance(fn, numba.core.registry.CPUDispatcher)
             assert isinstance(fn._cache, FunctionCache), (

@@ -34,10 +34,6 @@ import numpy as np
 
 from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
 from topostream.simulate._mc_common import (
-    _COS_TABLE,
-    _ENERGY_RESYNC_INTERVAL,
-    _HALF_STEP,
-    _INV_STEP_ANGLE,
     _Q,
     _STEP_SIZE,
     _angle_to_state,

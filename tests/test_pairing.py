@@ -721,7 +721,7 @@ class TestSparsePeriodicPairing:
             validate_token(tok)
 
     def test_isolated_defects_trigger_dense_fallback(self, monkeypatch):
-        """Isolated defects beyond r_max cause sparse ValueError -> dense fallback with exact parity."""
+        """Isolated defects beyond r_max are solved via sparse partial matching without dense fallback."""
         import numpy as np
         import topostream.extract.pairing as pairing_mod
 
@@ -760,12 +760,12 @@ class TestSparsePeriodicPairing:
         monkeypatch.setattr(pairing_mod, "_pair_vortices_dense", _spy_dense)
 
         got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
-        assert dense_called, "Expected dense fallback when isolated defects prevent full matching"
+        assert not dense_called, "Expected sparse partial matching without dense fallback"
 
         ref = TestVectorizedParity._scalar_reference_pair_vortices(
             vortices, antivortices, L, r_max=r_max, provenance=prov,
         )
-        assert got == ref
+        self._assert_optimal_parity(got, ref)
         assert got["unmatched_vortex_ids"] == ["v_iso"]
         assert got["unmatched_antivortex_ids"] == ["a_iso"]
 
@@ -896,9 +896,16 @@ class TestSparsePeriodicPairing:
         assert seps[1] == pytest.approx(5.0, abs=1e-12)
         assert seps[2] == pytest.approx(0.0, abs=1e-12)
 
-        # At r_max = nextafter(5.0, 0.0), pair 1 (dist=5.0) is excluded -> ValueError
-        with pytest.raises(ValueError):
-            _pair_vortices_sparse(vx, vy, ax, ay, L, r_max=math.nextafter(5.0, 0.0))
+        # At r_max = nextafter(5.0, 0.0), pair 1 (dist=5.0) is excluded; sparse
+        # partial matching returns the remaining 2 valid pairs directly.
+        partial = _pair_vortices_sparse(
+            vx, vy, ax, ay, L, r_max=math.nextafter(5.0, 0.0),
+        )
+        assert len(partial) == 2
+        partial_seps = {i: r for i, _, r in partial}
+        assert set(partial_seps.keys()) == {0, 2}
+        assert partial_seps[0] == pytest.approx(3.0, abs=1e-12)
+        assert partial_seps[2] == pytest.approx(0.0, abs=1e-12)
 
     def test_sparse_no_edges_within_rmax_returns_empty(self, monkeypatch):
         """When no pairs lie within r_max on a large input, sparse path returns empty directly."""
@@ -933,6 +940,299 @@ class TestSparsePeriodicPairing:
         assert len(got["unmatched_vortex_ids"]) == n
         assert len(got["unmatched_antivortex_ids"]) == n
         assert got["f_paired"] == pytest.approx(0.0)
+
+    def test_sparse_rmax_half_lattice_and_exact_boundary(self, monkeypatch):
+        """r_max == L / 2.0 stays on the sparse path and preserves exact r == L / 2.0 edges."""
+        import numpy as np
+        import topostream.extract.pairing as pairing_mod
+
+        L = 64
+        r_max = L / 2.0  # 32.0
+        n_local = 228  # total n = 230 -> 52,900 >= 50,000
+        prov = make_provenance(L=L, T=2.0)
+        rng = np.random.default_rng(314)
+
+        vx = rng.integers(0, 20, size=n_local).astype(np.float64) + 0.5
+        vy = rng.integers(0, 20, size=n_local).astype(np.float64) + 0.5
+        ax = (vx + rng.integers(-1, 2, size=n_local)) % L
+        ay = (vy + rng.integers(-1, 2, size=n_local)) % L
+
+        vortices = [
+            make_vortex_token(vx[i], vy[i], +1, vortex_id=f"v{i:03d}", L=L, T=2.0)
+            for i in range(n_local)
+        ]
+        antivortices = [
+            make_vortex_token(ax[j], ay[j], -1, vortex_id=f"a{j:03d}", L=L, T=2.0)
+            for j in range(n_local)
+        ]
+        # Add two pairs separated by exact distance L / 2.0 = 32.0 (isolated from local cluster)
+        vortices.append(make_vortex_token(30.5, 45.5, +1, vortex_id="v_half_x", L=L, T=2.0))
+        antivortices.append(make_vortex_token(62.5, 45.5, -1, vortex_id="a_half_x", L=L, T=2.0))
+        vortices.append(make_vortex_token(45.5, 25.5, +1, vortex_id="v_half_y", L=L, T=2.0))
+        antivortices.append(make_vortex_token(45.5, 57.5, -1, vortex_id="a_half_y", L=L, T=2.0))
+
+        dense_called = False
+        orig_dense = pairing_mod._pair_vortices_dense
+
+        def _spy_dense(*args, **kwargs):
+            nonlocal dense_called
+            dense_called = True
+            return orig_dense(*args, **kwargs)
+
+        monkeypatch.setattr(pairing_mod, "_pair_vortices_dense", _spy_dense)
+
+        got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+        assert not dense_called, "Expected r_max == L / 2.0 to stay on the sparse path"
+
+        ref = TestVectorizedParity._scalar_reference_pair_vortices(
+            vortices, antivortices, L, r_max=r_max, provenance=prov,
+        )
+        self._assert_optimal_parity(got, ref)
+        # All 230 pairs including the exact L / 2.0 boundary pairs must be matched
+        assert len(got["pairs"]) == n_local + 2
+        assert got["f_paired"] == pytest.approx(1.0)
+
+    def test_sparse_L128_isolated_defects_partial_matching_parity(self, monkeypatch):
+        """L=128 (n=2,142, r_max=32.0) with isolated defects solves sparsely without dense fallback."""
+        import numpy as np
+        import topostream.extract.pairing as pairing_mod
+
+        L = 128
+        n_clustered = 2140  # total n = 2,142
+        r_max = 32.0
+        prov = make_provenance(L=L, T=2.0)
+        rng = np.random.default_rng(2027)
+
+        # Place clustered pairs inside [0, 50) x [0, 50)
+        vx = rng.integers(0, 50, size=n_clustered).astype(np.float64) + 0.5
+        vy = rng.integers(0, 50, size=n_clustered).astype(np.float64) + 0.5
+        ax = (vx + rng.integers(-2, 3, size=n_clustered)) % L
+        ay = (vy + rng.integers(-2, 3, size=n_clustered)) % L
+
+        # Add 2 isolated vortices and 2 isolated antivortices > 32.0 away from everything
+        vx = np.concatenate([vx, np.array([85.5, 86.5])])
+        vy = np.concatenate([vy, np.array([85.5, 86.5])])
+        ax = np.concatenate([ax, np.array([85.5, 86.5])])
+        ay = np.concatenate([ay, np.array([120.5, 121.5])])  # dy = 35.0 > 32.0, wrap to y<50 >= 38.0
+
+        vortices = [
+            make_vortex_token(vx[i], vy[i], +1, vortex_id=f"v{i:04d}", L=L, T=2.0)
+            for i in range(len(vx))
+        ]
+        antivortices = [
+            make_vortex_token(ax[j], ay[j], -1, vortex_id=f"a{j:04d}", L=L, T=2.0)
+            for j in range(len(ax))
+        ]
+
+        dense_called = False
+        orig_dense = pairing_mod._pair_vortices_dense
+
+        def _spy_dense(*args, **kwargs):
+            nonlocal dense_called
+            dense_called = True
+            return orig_dense(*args, **kwargs)
+
+        monkeypatch.setattr(pairing_mod, "_pair_vortices_dense", _spy_dense)
+
+        got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+        assert not dense_called, "Expected L=128 isolated-defect case to stay on sparse path"
+
+        ref_edges = orig_dense(vx, vy, ax, ay, L, r_max)
+        got_cost = sum(p["pair"]["separation_r"] for p in got["pairs"])
+        ref_cost = sum(r for _, _, r in ref_edges)
+        assert len(got["pairs"]) == len(ref_edges) == n_clustered
+        assert got_cost == pytest.approx(ref_cost, abs=1e-10)
+        assert len(got["unmatched_vortex_ids"]) == 2
+        assert len(got["unmatched_antivortex_ids"]) == 2
+
+    def test_sparse_optimality_certificate_catches_adversarial_augmenting_path(self, monkeypatch):
+        """Adversarial clustered config where naive R0 stop is suboptimal; dual certificate forces expansion."""
+        import numpy as np
+        import topostream.extract.pairing as pairing_mod
+
+        L = 64
+        r_max = L / 2.0  # 32.0
+        n_bg = 228  # total n = 230 -> 52,900 >= 50,000; R0 = 5 * sqrt(64^2 / 230) ~= 21.10
+        prov = make_provenance(L=L, T=2.0)
+        rng = np.random.default_rng(555)
+
+        # Background tightly-paired cluster near (5, 5)
+        vx_bg = rng.integers(0, 6, size=n_bg).astype(np.float64) + 0.5
+        vy_bg = rng.integers(0, 6, size=n_bg).astype(np.float64) + 0.5
+        ax_bg = vx_bg.copy()
+        ay_bg = vy_bg.copy()
+
+        # Adversarial 2x2 gadget placed along y = 40.5, well separated from background:
+        #   a0 at x=10.5, v0 at x=28.5, a1 at x=30.5, v1 at x=48.5
+        #   d(v0, a0) = 18.0 <= R0 (~21.1)
+        #   d(v1, a1) = 18.0 <= R0 (~21.1)
+        #   d(v0, a1) = 2.0  <= R0 (~21.1)
+        #   d(v1, a0) = min(38.0, 64 - 38.0) = 26.0 > R0 (~21.1), <= r_max (32.0)!
+        # At R0 (~21.1): the only full matching is (v0, a0) + (v1, a1) with cost 18 + 18 = 36.
+        # At R >= 26.0: (v0, a1) + (v1, a0) has cost 2 + 26 = 28 < 36!
+        # Dual bound at R0: u_1 + v_0 = 18 + (18 - 2) = 34 > R0 -> certificate MUST reject R0!
+        vx = np.concatenate([vx_bg, np.array([28.5, 48.5])])
+        vy = np.concatenate([vy_bg, np.array([40.5, 40.5])])
+        ax = np.concatenate([ax_bg, np.array([10.5, 30.5])])
+        ay = np.concatenate([ay_bg, np.array([40.5, 40.5])])
+
+        vortices = [
+            make_vortex_token(vx[i], vy[i], +1, vortex_id=f"v{i:03d}", L=L, T=2.0)
+            for i in range(len(vx))
+        ]
+        antivortices = [
+            make_vortex_token(ax[j], ay[j], -1, vortex_id=f"a{j:03d}", L=L, T=2.0)
+            for j in range(len(ax))
+        ]
+
+        cert_results: list[tuple[float, bool]] = []
+        orig_cert = pairing_mod._certify_sparse_optimality
+
+        def _spy_cert(graph, row_ind, col_ind, radius):
+            ok = orig_cert(graph, row_ind, col_ind, radius)
+            cert_results.append((radius, ok))
+            return ok
+
+        dense_called = False
+        orig_dense = pairing_mod._pair_vortices_dense
+
+        def _spy_dense(*args, **kwargs):
+            nonlocal dense_called
+            dense_called = True
+            return orig_dense(*args, **kwargs)
+
+        monkeypatch.setattr(pairing_mod, "_certify_sparse_optimality", _spy_cert)
+        monkeypatch.setattr(pairing_mod, "_pair_vortices_dense", _spy_dense)
+
+        got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+        assert not dense_called
+        # Certificate must have rejected the initial radius R0 before expanding
+        assert len(cert_results) >= 1
+        assert cert_results[0][1] is False, "Expected optimality certificate to reject suboptimal R0"
+
+        ref_edges = orig_dense(vx, vy, ax, ay, L, r_max)
+        got_cost = sum(p["pair"]["separation_r"] for p in got["pairs"])
+        ref_cost = sum(r for _, _, r in ref_edges)
+        assert len(got["pairs"]) == len(ref_edges)
+        assert got_cost == pytest.approx(ref_cost, abs=1e-10)
+        # Explicitly confirm the global optimum (28.0) was recovered instead of the naive R0 cost (36.0)
+        assert got_cost == pytest.approx(28.0, abs=1e-10)
+
+    @pytest.mark.parametrize("n_v_bg,n_a_bg", [(260, 220), (220, 260)])
+    def test_sparse_unequal_counts_with_isolated_defects(
+        self, n_v_bg: int, n_a_bg: int, monkeypatch,
+    ):
+        """Unequal counts with isolated defects beyond r_max stay on sparse path with exact parity."""
+        import numpy as np
+        import topostream.extract.pairing as pairing_mod
+
+        L = 64
+        r_max = 4.0
+        prov = make_provenance(L=L, T=2.0)
+        rng = np.random.default_rng(700 + n_v_bg)
+
+        vx = np.concatenate([
+            rng.integers(0, 25, size=n_v_bg).astype(np.float64) + 0.5,
+            np.array([45.5, 46.5]),
+        ])
+        vy = np.concatenate([
+            rng.integers(0, 25, size=n_v_bg).astype(np.float64) + 0.5,
+            np.array([45.5, 46.5]),
+        ])
+        ax = np.concatenate([
+            rng.integers(0, 25, size=n_a_bg).astype(np.float64) + 0.5,
+            np.array([55.5]),
+        ])
+        ay = np.concatenate([
+            rng.integers(0, 25, size=n_a_bg).astype(np.float64) + 0.5,
+            np.array([55.5]),
+        ])
+
+        vortices = [
+            make_vortex_token(vx[i], vy[i], +1, vortex_id=f"v{i:03d}", L=L, T=2.0)
+            for i in range(len(vx))
+        ]
+        antivortices = [
+            make_vortex_token(ax[j], ay[j], -1, vortex_id=f"a{j:03d}", L=L, T=2.0)
+            for j in range(len(ax))
+        ]
+
+        dense_called = False
+        orig_dense = pairing_mod._pair_vortices_dense
+
+        def _spy_dense(*args, **kwargs):
+            nonlocal dense_called
+            dense_called = True
+            return orig_dense(*args, **kwargs)
+
+        monkeypatch.setattr(pairing_mod, "_pair_vortices_dense", _spy_dense)
+
+        got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+        assert not dense_called
+
+        ref_edges = orig_dense(vx, vy, ax, ay, L, r_max)
+        got_cost = sum(p["pair"]["separation_r"] for p in got["pairs"])
+        ref_cost = sum(r for _, _, r in ref_edges)
+        assert len(got["pairs"]) == len(ref_edges)
+        assert got_cost == pytest.approx(ref_cost, abs=1e-10)
+
+    def test_sparse_falls_back_to_dense_only_when_rmax_exceeds_half_lattice_uncertified(
+        self, monkeypatch,
+    ):
+        """When r_max > L / 2.0 and a pair requires distance > L / 2.0, dense fallback activates."""
+        import numpy as np
+        import topostream.extract.pairing as pairing_mod
+
+        L = 64
+        r_max = 46.0  # > L / 2.0 = 32.0 (max PBC distance is 32 * sqrt(2) ~= 45.25)
+        n_bg = 229  # total n = 230 -> 52,900 >= 50,000
+        prov = make_provenance(L=L, T=2.0)
+        rng = np.random.default_rng(888)
+
+        vx = np.concatenate([
+            rng.integers(0, 6, size=n_bg).astype(np.float64) + 0.5,
+            np.array([2.5]),
+        ])
+        vy = np.concatenate([
+            rng.integers(0, 6, size=n_bg).astype(np.float64) + 0.5,
+            np.array([2.5]),
+        ])
+        ax = np.concatenate([
+            vx[:n_bg].copy(),
+            np.array([34.5]),  # dx = 32.0, dy = 32.0 -> dist = 32*sqrt(2) ~= 45.25 > L/2
+        ])
+        ay = np.concatenate([
+            vy[:n_bg].copy(),
+            np.array([34.5]),
+        ])
+
+        vortices = [
+            make_vortex_token(vx[i], vy[i], +1, vortex_id=f"v{i:03d}", L=L, T=2.0)
+            for i in range(len(vx))
+        ]
+        antivortices = [
+            make_vortex_token(ax[j], ay[j], -1, vortex_id=f"a{j:03d}", L=L, T=2.0)
+            for j in range(len(ax))
+        ]
+
+        dense_called = False
+        orig_dense = pairing_mod._pair_vortices_dense
+
+        def _spy_dense(*args, **kwargs):
+            nonlocal dense_called
+            dense_called = True
+            return orig_dense(*args, **kwargs)
+
+        monkeypatch.setattr(pairing_mod, "_pair_vortices_dense", _spy_dense)
+
+        got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+        assert dense_called, "Expected defensive dense fallback when r_max > L / 2.0 cannot be certified"
+
+        ref_edges = orig_dense(vx, vy, ax, ay, L, r_max)
+        got_cost = sum(p["pair"]["separation_r"] for p in got["pairs"])
+        ref_cost = sum(r for _, _, r in ref_edges)
+        assert len(got["pairs"]) == len(ref_edges) == n_bg + 1
+        assert got_cost == pytest.approx(ref_cost, abs=1e-10)
 
 
 # ---------------------------------------------------------------------------

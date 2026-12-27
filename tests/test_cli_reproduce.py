@@ -1183,11 +1183,21 @@ class TestParallelReproduce:
             (
                 ["XY"],
                 ["_run_xy_sweeps", "_total_energy", "_helicity_single_numba"],
-                ["_metropolis_sweep_clock6_int", "_angles_to_states", "_total_energy_int"],
+                [
+                    "_run_clock6_sweeps",
+                    "_metropolis_sweep_clock6_int",
+                    "_angles_to_states",
+                    "_total_energy_int",
+                ],
             ),
             (
                 ["clock6"],
-                ["_metropolis_sweep_clock6_int", "_angles_to_states", "_total_energy_int", "_helicity_single_numba"],
+                [
+                    "_run_clock6_sweeps",
+                    "_angles_to_states",
+                    "_total_energy_int",
+                    "_helicity_single_numba",
+                ],
                 ["_run_xy_sweeps", "_total_energy-"],
             ),
         ]:

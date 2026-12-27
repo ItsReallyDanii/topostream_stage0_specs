@@ -34,13 +34,16 @@ import pytest
 from tests.helpers import reference_bond_energy_per_spin
 from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
 from topostream.simulate._mc_common import (
+    _DELTA_COS_INT,
     _STEP_SIZE,
     _angle_to_state,
     _angles_to_states,
+    _build_clock6_exp_lut,
     _check_thermalization,
     _make_rng_state,
     _metropolis_sweep_clock6_int,
     _metropolis_sweep_core,
+    _run_clock6_sweeps,
     _run_mc,
     _run_xy_sweeps,
     _total_energy,
@@ -208,6 +211,8 @@ class TestSweepCoreAndEquivalence:
         assert isinstance(_angle_to_state, numba.core.registry.CPUDispatcher)
         assert isinstance(_angles_to_states, numba.core.registry.CPUDispatcher)
         assert isinstance(_total_energy_int, numba.core.registry.CPUDispatcher)
+        assert isinstance(_build_clock6_exp_lut, numba.core.registry.CPUDispatcher)
+        assert isinstance(_run_clock6_sweeps, numba.core.registry.CPUDispatcher)
         assert isinstance(_metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher)
 
     def test_xy_wrapper_matches_core_bit_for_bit(self):
@@ -342,9 +347,9 @@ class TestSweepCoreAndEquivalence:
 # ---------------------------------------------------------------------------
 
 class TestNumbaDiskCache:
-    """Verify all 14 @numba.njit kernels enable disk caching and serialize cleanly."""
+    """Verify all 16 @numba.njit kernels enable disk caching and serialize cleanly."""
 
-    def test_all_14_kernels_enable_disk_cache(self):
+    def test_all_16_kernels_enable_disk_cache(self):
         from numba.core.caching import FunctionCache
         from topostream.metrics.helicity import _helicity_single_numba
 
@@ -359,12 +364,14 @@ class TestNumbaDiskCache:
             _angle_to_state,
             _angles_to_states,
             _total_energy_int,
+            _build_clock6_exp_lut,
+            _run_clock6_sweeps,
             _metropolis_sweep_clock6_int,
             _metropolis_sweep,
             _metropolis_sweep_clock6,
             _helicity_single_numba,
         ]
-        assert len(kernels) == 14
+        assert len(kernels) == 16
         for fn in kernels:
             assert isinstance(fn, numba.core.registry.CPUDispatcher)
             assert isinstance(fn._cache, FunctionCache), (
@@ -391,14 +398,16 @@ class TestNumbaDiskCache:
             "hits = sum(sum(fn.stats.cache_hits.values()) for fn in (\n"
             "    _mc_common._run_xy_sweeps, _mc_common._total_energy,\n"
             "    _mc_common._angles_to_states, _mc_common._total_energy_int,\n"
-            "    _mc_common._metropolis_sweep_clock6_int, _metropolis_sweep,\n"
-            "    _metropolis_sweep_clock6, helicity._helicity_single_numba,\n"
+            "    _mc_common._build_clock6_exp_lut, _mc_common._run_clock6_sweeps,\n"
+            "    _metropolis_sweep, _metropolis_sweep_clock6,\n"
+            "    helicity._helicity_single_numba,\n"
             "))\n"
             "misses = sum(sum(fn.stats.cache_misses.values()) for fn in (\n"
             "    _mc_common._run_xy_sweeps, _mc_common._total_energy,\n"
             "    _mc_common._angles_to_states, _mc_common._total_energy_int,\n"
-            "    _mc_common._metropolis_sweep_clock6_int, _metropolis_sweep,\n"
-            "    _metropolis_sweep_clock6, helicity._helicity_single_numba,\n"
+            "    _mc_common._build_clock6_exp_lut, _mc_common._run_clock6_sweeps,\n"
+            "    _metropolis_sweep, _metropolis_sweep_clock6,\n"
+            "    helicity._helicity_single_numba,\n"
             "))\n"
             "print(f\"{r_xy['helicity']!r}|{r_c6['helicity']!r}|{e_xy!r}|{e_c6!r}|{hits}|{misses}\")\n"
         )
@@ -413,7 +422,7 @@ class TestNumbaDiskCache:
         assert c_exy == w_exy
         assert c_ec6 == w_ec6
         assert int(c_hits) == 0
-        assert int(w_hits) == 8
+        assert int(w_hits) == 9
         assert int(w_misses) == 0
 
     def test_readonly_numba_cache_dir_succeeds(self, tmp_path):
@@ -669,6 +678,72 @@ class TestIndependentHamiltonianOracle:
         assert n_total == 15552
         assert n_ties == 2376
         assert max_err < 1e-12
+
+    def test_clock6_delta_cos_lut_and_exp_lut_edge_cases(self):
+        """Verify _DELTA_COS_INT, _build_clock6_exp_lut, non-pow2 L, J <= 0, and large step_size."""
+        assert _DELTA_COS_INT.shape == (6, 6, 6)
+        assert _DELTA_COS_INT.dtype == np.int64
+        for s_new in range(6):
+            for s_old in range(6):
+                for s_k in range(6):
+                    expected = round(
+                        2.0
+                        * (
+                            math.cos(CLOCK6_ALLOWED_ANGLES[s_new] - CLOCK6_ALLOWED_ANGLES[s_k])
+                            - math.cos(CLOCK6_ALLOWED_ANGLES[s_old] - CLOCK6_ALLOWED_ANGLES[s_k])
+                        )
+                    )
+                    assert int(_DELTA_COS_INT[s_new, s_old, s_k]) == expected
+
+        lut_pos = _build_clock6_exp_lut(1.5, 0.8)
+        assert lut_pos.shape == (17,)
+        assert lut_pos[0] == 1.0
+        for k in range(17):
+            assert lut_pos[k] == pytest.approx(math.exp(-0.5 * k * 1.5 / 0.8), abs=1e-15)
+
+        # Negative / zero J must not overflow
+        lut_neg = _build_clock6_exp_lut(-1000.0, 0.01)
+        assert lut_neg[0] == 1.0
+        assert np.all(np.isfinite(lut_neg))
+
+        # Batched _run_clock6_sweeps matches repeated _metropolis_sweep_clock6_int
+        # across power-of-2 & non-power-of-2 L, J <= 0, and step_size > _STEP_SIZE.
+        for L, J, step_size in [
+            (8, 1.0, _STEP_SIZE),
+            (10, 1.0, _STEP_SIZE),
+            (6, -1.0, _STEP_SIZE),
+            (6, 0.0, _STEP_SIZE),
+            (8, 1.0, math.pi),
+        ]:
+            rng = np.random.default_rng(42)
+            state_batch = rng.integers(0, 6, size=(L, L), dtype=np.int8)
+            state_single = state_batch.copy()
+            order_batch = np.empty(L * L, dtype=np.int64)
+            order_single = np.empty(L * L, dtype=np.int64)
+            rng_batch = _make_rng_state(42)
+            rng_single = _make_rng_state(42)
+            n_sweeps = 12
+            e0 = _total_energy_int(state_batch, L, J)
+            energies_batch = np.empty(n_sweeps, dtype=np.float64)
+            exp_lut = _build_clock6_exp_lut(J, 1.1)
+
+            e_batch = _run_clock6_sweeps(
+                state_batch, order_batch, L, 1.1, J, rng_batch, step_size,
+                exp_lut, n_sweeps, True, e0, energies_batch,
+            )
+            e_single = e0
+            energies_single = []
+            for _ in range(n_sweeps):
+                e_single = _metropolis_sweep_clock6_int(
+                    state_single, L, 1.1, J, rng_single, step_size,
+                    order_single, True, e_single,
+                )
+                energies_single.append(e_single / (L * L))
+
+            np.testing.assert_array_equal(state_batch, state_single)
+            np.testing.assert_array_equal(rng_batch, rng_single)
+            np.testing.assert_allclose(energies_batch, energies_single, atol=1e-12, rtol=0.0)
+            assert abs(e_batch - _full_hamiltonian(CLOCK6_ALLOWED_ANGLES[state_batch], J=J)) < 1e-12
 
     def test_equilibrium_gate_passes_on_verified_samplers(self):
         """Shared verify_equilibrium_gate() passes on corrected kernels."""

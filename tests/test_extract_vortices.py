@@ -473,7 +473,7 @@ class TestVectorizedParityAndPerformance:
     def test_clean_random_grid_bit_exact_parity(self, L: int):
         rng = np.random.default_rng(seed=42 + L)
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
-        prov = _prov(L=L, T=2.0, seed=42)
+        prov = make_provenance(L=L, T=2.0, seed=42)
 
         ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
         vec_tokens = extract_vortices(theta, prov)
@@ -489,7 +489,7 @@ class TestVectorizedParityAndPerformance:
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
         nan_sites = rng.random(size=(L, L)) < 0.10
         theta[nan_sites] = np.nan
-        prov = _prov(L=L, T=2.0, seed=43)
+        prov = make_provenance(L=L, T=2.0, seed=43)
 
         ref_tokens, ref_nan_skips, _ = _scalar_reference_extract_vortices(theta, prov)
         assert ref_nan_skips > 0
@@ -514,7 +514,7 @@ class TestVectorizedParityAndPerformance:
         rng = np.random.default_rng(seed=44)
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
         theta[2, 3] = np.nan
-        prov = _prov(L=L, T=2.0, seed=44)
+        prov = make_provenance(L=L, T=2.0, seed=44)
 
         # Inject a slight perturbation into _wrap to create deterministic non-integer
         # winding numbers without altering the normative _wrap implementation.
@@ -584,7 +584,7 @@ class TestVectorizedParityAndPerformance:
         L = 64
         rng = np.random.default_rng(seed=45)
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
-        prov = _prov(L=L, T=2.0, seed=45)
+        prov = make_provenance(L=L, T=2.0, seed=45)
 
         # Warm-up
         extract_vortices(theta, prov)

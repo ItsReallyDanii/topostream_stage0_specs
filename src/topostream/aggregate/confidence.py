@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
-from topostream.extract.pairing import minimum_image_distance
+from topostream.extract.pairing import minimum_image_distance, wrap_periodic_coords
 from topostream.io.json_utils import json_default
 
 logger = logging.getLogger(__name__)
@@ -273,16 +273,6 @@ def compute_per_vortex_confidence(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _wrap_periodic_coords(coords: np.ndarray, L: float) -> np.ndarray:
-    """Wrap 2D coordinates into [0, L) for periodic cKDTree queries.
-
-    Clamps values >= L to 0.0 to guard against IEEE-754 rounding of tiny
-    negative values (e.g. ``np.mod(-1e-17, L) == L``).
-    """
-    wrapped = np.mod(coords, L)
-    wrapped[wrapped >= L] = 0.0
-    return wrapped
-
 
 def _build_consensus_clusters(
     all_vortices: list[dict],
@@ -320,7 +310,7 @@ def _build_consensus_clusters(
         if not candidates:
             continue
 
-        coords = _wrap_periodic_coords(
+        coords = wrap_periodic_coords(
             np.array([(v["x"], v["y"]) for v in candidates], dtype=np.float64),
             box_L,
         )
@@ -395,7 +385,7 @@ def _build_centroid_index(
         if len(charge_clusters) == 1:
             index[charge] = (None, charge_clusters)
         else:
-            coords = _wrap_periodic_coords(
+            coords = wrap_periodic_coords(
                 np.array(
                     [(c["x"], c["y"]) for c in charge_clusters],
                     dtype=np.float64,
@@ -469,7 +459,7 @@ def _update_token_files(
                     tok["vortex"]["confidence"] = conf
                 continue
 
-            q_coords = _wrap_periodic_coords(
+            q_coords = wrap_periodic_coords(
                 np.array([(x, y) for _, x, y in items], dtype=np.float64),
                 box_L,
             )

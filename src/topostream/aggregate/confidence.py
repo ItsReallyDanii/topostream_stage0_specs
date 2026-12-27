@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 logger = logging.getLogger(__name__)
 
@@ -301,6 +302,17 @@ def minimum_image_distance(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+def _wrap_periodic_coords(coords: np.ndarray, L: float) -> np.ndarray:
+    """Wrap 2D coordinates into [0, L) for periodic cKDTree queries.
+
+    Clamps values >= L to 0.0 to guard against IEEE-754 rounding of tiny
+    negative values (e.g. ``np.mod(-1e-17, L) == L``).
+    """
+    wrapped = np.mod(coords, L)
+    wrapped[wrapped >= L] = 0.0
+    return wrapped
+
+
 def _build_consensus_clusters(
     all_vortices: list[dict],
     *,
@@ -327,6 +339,8 @@ def _build_consensus_clusters(
     Conservative: simple greedy, no iterative EM.
     """
     clusters: list[dict] = []
+    box_L = float(L)
+    search_r = match_tolerance * (1.0 + _EPS) + _EPS
 
     for charge_val in [+1, -1]:
         candidates = [
@@ -335,6 +349,11 @@ def _build_consensus_clusters(
         if not candidates:
             continue
 
+        coords = _wrap_periodic_coords(
+            np.array([(v["x"], v["y"]) for v in candidates], dtype=np.float64),
+            box_L,
+        )
+        tree = cKDTree(coords, boxsize=[box_L, box_L])
         assigned = [False] * len(candidates)
 
         for i, cand in enumerate(candidates):
@@ -350,18 +369,21 @@ def _build_consensus_clusters(
             ax, ay = cand["x"], cand["y"]
 
             # Find matches from other seeds against the anchor.
-            for j in range(i + 1, len(candidates)):
-                if assigned[j]:
-                    continue
-                other = candidates[j]
-                if other["seed"] in member_seeds:
-                    # Same seed — do not merge (each seed contributes once).
-                    continue
-                dist = minimum_image_distance(ax, ay, other["x"], other["y"], L)
-                if dist <= match_tolerance:
-                    cluster_members.append(other)
-                    assigned[j] = True
-                    member_seeds.add(other["seed"])
+            if match_tolerance >= 0.0:
+                neighbor_indices = tree.query_ball_point(coords[i], r=search_r)
+                neighbor_indices.sort()
+                for j in neighbor_indices:
+                    if j <= i or assigned[j]:
+                        continue
+                    other = candidates[j]
+                    if other["seed"] in member_seeds:
+                        # Same seed — do not merge (each seed contributes once).
+                        continue
+                    dist = minimum_image_distance(ax, ay, other["x"], other["y"], L)
+                    if dist <= match_tolerance:
+                        cluster_members.append(other)
+                        assigned[j] = True
+                        member_seeds.add(other["seed"])
 
             confidence = len(cluster_members) / N_seeds
             mean_strength = float(np.mean([m["strength"] for m in cluster_members]))
@@ -381,6 +403,36 @@ def _build_consensus_clusters(
             })
 
     return clusters
+
+
+def _build_centroid_index(
+    consensus: list[dict],
+    L: int,
+) -> dict[int, tuple[cKDTree | None, list[dict]]]:
+    """Build per-charge periodic cKDTree indices over consensus centroids.
+
+    Preserves the original order of clusters within each charge group so
+    exact distance ties break identically to linear scan order.
+    """
+    by_charge: dict[int, list[dict]] = defaultdict(list)
+    for c in consensus:
+        by_charge[c["charge"]].append(c)
+
+    box_L = float(L)
+    index: dict[int, tuple[cKDTree | None, list[dict]]] = {}
+    for charge, charge_clusters in by_charge.items():
+        if len(charge_clusters) == 1:
+            index[charge] = (None, charge_clusters)
+        else:
+            coords = _wrap_periodic_coords(
+                np.array(
+                    [(c["x"], c["y"]) for c in charge_clusters],
+                    dtype=np.float64,
+                ),
+                box_L,
+            )
+            index[charge] = (cKDTree(coords, boxsize=[box_L, box_L]), charge_clusters)
+    return index
 
 
 def _update_token_files(
@@ -403,6 +455,8 @@ def _update_token_files(
     model = _validate_model_name(model)
     L, T = _validate_condition_params(L, T)
     consensus = summary["consensus_vortices"]
+    centroid_index = _build_centroid_index(consensus, L)
+    box_L = float(L)
 
     for seed, _ in seeds_dict.items():
         _validate_condition_params(L, T, seed)
@@ -416,24 +470,62 @@ def _update_token_files(
             results_dir, f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
         )
 
-        updated_lines: list[str] = []
+        tokens: list[dict] = []
+        vortices_by_charge: dict[int, list[tuple[dict, float, float]]] = defaultdict(list)
         with src_file.open() as f:
             for line in f:
                 line = line.strip()
                 if not line:
                     continue
                 tok = json.loads(line)
+                tokens.append(tok)
                 if tok.get("token_type") == "vortex":
                     v = tok["vortex"]
-                    best_conf = _find_best_confidence(
-                        v["x"], v["y"], v["charge"], consensus, L,
-                    )
+                    vortices_by_charge[v["charge"]].append((tok, v["x"], v["y"]))
+
+        for charge, items in vortices_by_charge.items():
+            entry = centroid_index.get(charge)
+            if entry is None:
+                for tok, _, _ in items:
+                    tok["vortex"]["confidence"] = 0.0
+                continue
+
+            tree, charge_clusters = entry
+            if tree is None:
+                # Single consensus cluster for this charge: index directly.
+                conf = charge_clusters[0]["confidence"]
+                for tok, _, _ in items:
+                    tok["vortex"]["confidence"] = conf
+                continue
+
+            q_coords = _wrap_periodic_coords(
+                np.array([(x, y) for _, x, y in items], dtype=np.float64),
+                box_L,
+            )
+            dists, idxs = tree.query(q_coords, k=2)
+
+            for m, (tok, x, y) in enumerate(items):
+                d1 = float(dists[m, 0])
+                d2 = float(dists[m, 1])
+                tie_radius = d1 * (1.0 + _EPS) + _EPS
+                if d2 <= tie_radius:
+                    cand_indices = tree.query_ball_point(q_coords[m], r=tie_radius)
+                    cand_indices.sort()
+                    best_dist = float("inf")
+                    best_conf = 0.0
+                    for idx in cand_indices:
+                        c = charge_clusters[idx]
+                        dist = minimum_image_distance(x, y, c["x"], c["y"], L)
+                        if dist < best_dist:
+                            best_dist = dist
+                            best_conf = c["confidence"]
                     tok["vortex"]["confidence"] = best_conf
-                updated_lines.append(json.dumps(tok, default=_json_default))
+                else:
+                    tok["vortex"]["confidence"] = charge_clusters[int(idxs[m, 0])]["confidence"]
 
         with dst_file.open("w") as f:
-            for uline in updated_lines:
-                f.write(uline + "\n")
+            for tok in tokens:
+                f.write(json.dumps(tok, default=_json_default) + "\n")
 
 
 def _find_best_confidence(

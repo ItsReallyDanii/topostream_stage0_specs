@@ -474,3 +474,156 @@ class TestIncrementalEnergyAndIntKernel:
         assert _all_angles_valid(theta)
         e_full = reference_bond_energy_per_spin(theta, J=1.0)
         assert abs(e_sweep - e_full) < 1e-12
+
+
+# ---------------------------------------------------------------------------
+# 8. Exact 3x3 canonical & L=8 heat-bath equilibrium benchmarks
+# ---------------------------------------------------------------------------
+
+def _exact_3x3_clock6_mean_energy(T: float, J: float = 1.0) -> float:
+    """Exact canonical <E>/N for periodic 3x3 q=6 clock model via 6^8 enumeration."""
+    cos6 = np.cos(np.arange(6) * (math.pi / 3.0))
+    grid4 = np.indices((6, 6, 6, 6), dtype=np.int8).reshape(4, -1)
+    s5, s6, s7, s8 = grid4[0], grid4[1], grid4[2], grid4[3]
+    base_e = -J * (
+        cos6[(s6 - s7) % 6] + cos6[(s7 - s8) % 6] + cos6[(s8 - s6) % 6] + cos6[s6]
+    )
+    Z_tot = 0.0
+    E_tot = 0.0
+    for idx in range(grid4.shape[1]):
+        s1, s2, s3, s4 = (
+            int(grid4[0, idx]),
+            int(grid4[1, idx]),
+            int(grid4[2, idx]),
+            int(grid4[3, idx]),
+        )
+        e_fixed = -J * (
+            cos6[s1] + cos6[(s1 - s2) % 6] + cos6[s2]
+            + cos6[(s3 - s4) % 6]
+            + cos6[s3] + cos6[(s1 - s4) % 6]
+        )
+        e_cross = -J * (
+            cos6[(s4 - s5) % 6] + cos6[(s5 - s3) % 6]
+            + cos6[(s3 - s6) % 6] + cos6[(s4 - s7) % 6] + cos6[(s7 - s1) % 6]
+            + cos6[(s2 - s5) % 6] + cos6[(s5 - s8) % 6] + cos6[(s8 - s2) % 6]
+        )
+        H = e_fixed + base_e + e_cross
+        w = np.exp(-H / T)
+        Z_tot += float(np.sum(w))
+        E_tot += float(np.sum(w * H))
+    return E_tot / Z_tot / 9.0
+
+
+def _clock6_heatbath_reference(
+    L: int, T: float, J: float, n_equil: int, n_meas: int, n_thin: int, seed: int
+) -> tuple[float, float]:
+    """Independent checkerboard discrete heat-bath sampler for q=6 clock model."""
+    from topostream.metrics.helicity import compute_helicity_ensemble
+
+    rng = np.random.default_rng(seed)
+    state = rng.integers(0, 6, size=(L, L))
+    cos_t = np.cos(np.subtract.outer(_ALLOWED_ANGLES, _ALLOWED_ANGLES))
+    cb0 = [(i, j) for i in range(L) for j in range(L) if (i + j) % 2 == 0]
+    cb1 = [(i, j) for i in range(L) for j in range(L) if (i + j) % 2 == 1]
+    i0, j0 = np.array([p[0] for p in cb0]), np.array([p[1] for p in cb0])
+    i1, j1 = np.array([p[0] for p in cb1]), np.array([p[1] for p in cb1])
+
+    def update_sublattice(ii: np.ndarray, jj: np.ndarray) -> None:
+        field = (
+            cos_t[:, state[(ii + 1) % L, jj]]
+            + cos_t[:, state[(ii - 1) % L, jj]]
+            + cos_t[:, state[ii, (jj + 1) % L]]
+            + cos_t[:, state[ii, (jj - 1) % L]]
+        )
+        logits = (J / T) * field
+        logits -= np.max(logits, axis=0, keepdims=True)
+        probs = np.exp(logits)
+        probs /= np.sum(probs, axis=0, keepdims=True)
+        cdf = np.cumsum(probs, axis=0)
+        u = rng.uniform(0.0, 1.0, size=ii.shape[0])
+        state[ii, jj] = np.argmax(cdf >= u[None, :], axis=0)
+
+    for _ in range(n_equil):
+        update_sublattice(i0, j0)
+        update_sublattice(i1, j1)
+
+    energies = []
+    configs = []
+    for sw in range(n_meas):
+        update_sublattice(i0, j0)
+        update_sublattice(i1, j1)
+        if sw % n_thin == 0:
+            cfg = _ALLOWED_ANGLES[state]
+            energies.append(reference_bond_energy_per_spin(cfg, J=J))
+            configs.append(cfg.copy())
+
+    hel, _ = compute_helicity_ensemble(configs, T, J)
+    return float(np.mean(energies)), float(hel)
+
+
+class TestEquilibriumBenchmarksClock6:
+    """Canonical equilibrium benchmarks verifying ferromagnetic exp(-H/T) sampling."""
+
+    @pytest.mark.parametrize(
+        "T,expected_exact",
+        [
+            (1.0, -1.46826130776678),
+            (2.0, -0.715522622335544),
+        ],
+    )
+    def test_exact_3x3_canonical_energy(self, T: float, expected_exact: float):
+        """3x3 clock6 MC matches exact 6^8 canonical mean energy per spin."""
+        exact_e = _exact_3x3_clock6_mean_energy(T=T, J=1.0)
+        assert abs(exact_e - expected_exact) < 1e-12
+
+        chain_means = []
+        order = np.empty(9, dtype=np.int64)
+        for seed in (42, 43, 44, 45, 46, 47, 48, 49):
+            st = np.zeros((3, 3), dtype=np.int8)
+            rng_state = _make_rng_state(seed)
+            for _ in range(500):
+                _metropolis_sweep_clock6_int(
+                    st, 3, T, 1.0, rng_state, _STEP_SIZE, order, False, 0.0
+                )
+            en = _total_energy_int(st, 3, 1.0)
+            total_e = 0.0
+            n_meas = 4000
+            for _ in range(n_meas):
+                en = _metropolis_sweep_clock6_int(
+                    st, 3, T, 1.0, rng_state, _STEP_SIZE, order, True, en
+                )
+                total_e += en / 9.0
+            assert abs(en - _total_energy_int(st, 3, 1.0)) < 1e-11
+            chain_means.append(total_e / n_meas)
+
+        mc_mean = float(np.mean(chain_means))
+        assert abs(mc_mean - exact_e) < 0.03, (
+            f"3x3 clock6 T={T}: MC <e>={mc_mean:.5f} vs exact={exact_e:.5f}"
+        )
+
+    @pytest.mark.parametrize("T", [0.8, 1.5])
+    def test_L8_equilibrium_matches_heatbath(self, T: float):
+        """L=8 run_clock6 agrees with independent discrete heat-bath sampler."""
+        mc_energies = []
+        mc_helicities = []
+        hb_energies = []
+        hb_helicities = []
+        for seed in (42, 43, 44, 45):
+            res = run_clock6(L=8, T=T, J=1.0, N_equil=500, N_meas=2000, N_thin=10, seed=seed)
+            mc_energies.append(float(np.mean(res["energy_per_spin"])))
+            mc_helicities.append(float(res["helicity"]))
+            e_hb, h_hb = _clock6_heatbath_reference(8, T, 1.0, 200, 1000, 5, seed + 100)
+            hb_energies.append(e_hb)
+            hb_helicities.append(h_hb)
+
+        mc_e = float(np.mean(mc_energies))
+        hb_e = float(np.mean(hb_energies))
+        mc_h = float(np.mean(mc_helicities))
+        hb_h = float(np.mean(hb_helicities))
+
+        assert mc_e < 0.0
+        assert abs(mc_e - hb_e) < 0.05, f"L=8 clock6 T={T}: MC <e>={mc_e:.4f} vs HB={hb_e:.4f}"
+        assert abs(mc_h - hb_h) < 0.08, f"L=8 clock6 T={T}: MC Y={mc_h:.4f} vs HB={hb_h:.4f}"
+        if T < 1.0:
+            assert mc_h > 0.5
+

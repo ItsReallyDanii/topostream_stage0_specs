@@ -391,7 +391,7 @@ def _metropolis_sweep_clock6_int(
         s_jp = state[i, jp]
         s_jm = state[i, jm]
 
-        # Energy change: dE = -J * sum_nn [cos(s_new - s_k) - cos(s_old - s_k)]
+        # Energy change: dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
         dE = (
             (_COS_TABLE[s_new, s_ip] - _COS_TABLE[s_old, s_ip])
             + (_COS_TABLE[s_new, s_im] - _COS_TABLE[s_old, s_im])

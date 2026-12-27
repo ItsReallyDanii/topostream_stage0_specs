@@ -22,8 +22,11 @@ import argparse
 import datetime
 import json
 import logging
+import multiprocessing
+import os
 import sys
 from collections.abc import Callable
+from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +210,124 @@ def _run_single_sweep(
 
 
 # ===================================================================
+# Parallel reproduce helpers
+# ===================================================================
+
+_SweepJob = tuple[int, str, int, float, int, float]
+
+
+def _positive_int(value: str) -> int:
+    """Argparse type validator for strictly positive integers (>= 1)."""
+    try:
+        ivalue = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"invalid integer value: {value!r}"
+        ) from exc
+    if ivalue < 1:
+        raise argparse.ArgumentTypeError(
+            f"must be a positive integer (>= 1), got {ivalue}"
+        )
+    return ivalue
+
+
+def _resolve_workers(
+    cli_workers: int | None,
+    config: dict[str, Any],
+    total_runs: int,
+) -> int:
+    """Resolve worker count from CLI flag, YAML config, and CPU count.
+
+    Precedence: ``--workers`` CLI flag > ``workers`` key in YAML config >
+    ``os.cpu_count() or 1``. Rejects values < 1 (or non-integer values) and
+    caps the resolved count at ``max(1, total_runs)``.
+    """
+    raw: Any
+    if cli_workers is not None:
+        raw = cli_workers
+    elif config.get("workers") is not None:
+        raw = config["workers"]
+    else:
+        raw = os.cpu_count() or 1
+
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise ValueError(
+            f"workers must be a positive integer (>= 1), got {raw!r}"
+        )
+
+    return min(raw, max(1, total_runs))
+
+
+def _build_sweep_jobs(
+    models: list[str],
+    L_values: list[int],
+    seeds: list[int],
+    T_list: list[float],
+    r_max_policy: str,
+) -> list[_SweepJob]:
+    """Pre-build ordered sweep jobs ``(sweep_idx, model, L, r_max, seed, T)``."""
+    jobs: list[_SweepJob] = []
+    sweep_idx = 0
+    for model in models:
+        for L in L_values:
+            r_max = _parse_r_max(r_max_policy, L)
+            for seed in seeds:
+                for T in T_list:
+                    jobs.append((sweep_idx, model, L, r_max, seed, T))
+                    sweep_idx += 1
+    return jobs
+
+
+def _run_sweep_worker(
+    job: _SweepJob,
+    N_equil: int,
+    N_meas: int,
+    N_thin: int,
+    output_dir: str,
+    config: dict[str, Any],
+) -> tuple[int, dict[str, Any], int]:
+    """Top-level spawn-safe worker for a single reproduce parameter point.
+
+    Returns only ``(sweep_idx, sweep_state, n_tokens)`` to keep IPC payloads
+    compact.
+    """
+    sweep_idx, model, L, r_max, seed, T = job
+    try:
+        tokens = _run_single_sweep(
+            model=model,
+            L=L,
+            T=T,
+            seed=seed,
+            N_equil=N_equil,
+            N_meas=N_meas,
+            N_thin=N_thin,
+            r_max=r_max,
+            output_dir=Path(output_dir),
+            sweep_index=sweep_idx,
+            config=config,
+        )
+    except SystemExit as exc:
+        raise RuntimeError(
+            f"Sweep failed for model={model} L={L} T={T:.4f} seed={seed} "
+            f"(sweep_index={sweep_idx}): {exc}"
+        ) from exc
+
+    state = _extract_sweep_state(tokens, L)
+    return sweep_idx, state, len(tokens)
+
+
+def _terminate_executor(executor: ProcessPoolExecutor) -> None:
+    """Cancel pending futures and terminate any live worker processes."""
+    procs = list((getattr(executor, "_processes", None) or {}).values())
+    executor.shutdown(wait=False, cancel_futures=True)
+    for proc in procs:
+        if proc.is_alive():
+            proc.terminate()
+    for proc in procs:
+        proc.join(timeout=5)
+
+
+# ===================================================================
 # Sub-commands
 # ===================================================================
 
@@ -225,53 +346,112 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
     N_thin = config.get("N_thin", 50)
     r_max_policy = config.get("r_max_policy", "L/4")
 
-    total_runs = len(models) * len(L_values) * len(T_list) * len(seeds)
-    logger.info("reproduce: %d total sweeps", total_runs)
+    jobs = _build_sweep_jobs(models, L_values, seeds, T_list, r_max_policy)
+    total_runs = len(jobs)
 
-    all_tokens: list[dict] = []
-    sweep_idx = 0
+    cli_workers = getattr(args, "workers", None)
+    try:
+        workers = _resolve_workers(cli_workers, config, total_runs)
+    except ValueError as exc:
+        logger.error("Invalid workers configuration: %s", exc)
+        raise SystemExit(f"ERROR: {exc}") from exc
 
-    # --- sweep_delta tracking (per model/L/seed) ---
-    prev_state: dict[str, dict] = {}
+    logger.info("reproduce: %d total sweeps (workers=%d)", total_runs, workers)
 
-    for model in models:
-        for L in L_values:
-            r_max = _parse_r_max(r_max_policy, L)
-            for seed in seeds:
-                prev_key = f"{model}_{L}_{seed}"
-                for T in T_list:
-                    tokens = _run_single_sweep(
-                        model=model, L=L, T=T, seed=seed,
-                        N_equil=N_equil, N_meas=N_meas, N_thin=N_thin,
-                        r_max=r_max, output_dir=output_dir,
-                        sweep_index=sweep_idx, config=config,
+    sweep_results: dict[int, tuple[dict[str, Any], int]] = {}
+
+    if workers == 1:
+        for sweep_idx, model, L, r_max, seed, T in jobs:
+            tokens = _run_single_sweep(
+                model=model, L=L, T=T, seed=seed,
+                N_equil=N_equil, N_meas=N_meas, N_thin=N_thin,
+                r_max=r_max, output_dir=output_dir,
+                sweep_index=sweep_idx, config=config,
+            )
+            sweep_results[sweep_idx] = (
+                _extract_sweep_state(tokens, L),
+                len(tokens),
+            )
+    else:
+        mp_ctx = multiprocessing.get_context("spawn")
+        executor = ProcessPoolExecutor(max_workers=workers, mp_context=mp_ctx)
+        future_to_job: dict[
+            Future[tuple[int, dict[str, Any], int]], _SweepJob
+        ] = {}
+        failed = False
+        try:
+            for job in jobs:
+                fut = executor.submit(
+                    _run_sweep_worker,
+                    job,
+                    N_equil,
+                    N_meas,
+                    N_thin,
+                    str(output_dir),
+                    config,
+                )
+                future_to_job[fut] = job
+
+            for fut in as_completed(future_to_job):
+                job = future_to_job[fut]
+                try:
+                    sweep_idx, state, n_tokens = fut.result()
+                except Exception as exc:
+                    failed = True
+                    sweep_idx, model, L, _r_max, seed, T = job
+                    logger.error(
+                        "Sweep failed for model=%s L=%d T=%.4f seed=%d "
+                        "(sweep_index=%d): %s",
+                        model, L, T, seed, sweep_idx, exc,
                     )
-                    all_tokens.extend(tokens)
+                    for pending in future_to_job:
+                        pending.cancel()
+                    _terminate_executor(executor)
+                    raise SystemExit(
+                        f"FATAL: sweep failed for model={model} L={L} "
+                        f"T={T:.4f} seed={seed} (sweep_index={sweep_idx}): {exc}"
+                    ) from exc
+                sweep_results[sweep_idx] = (state, n_tokens)
+        except BaseException:
+            if not failed:
+                failed = True
+                for pending in future_to_job:
+                    pending.cancel()
+                _terminate_executor(executor)
+            raise
+        finally:
+            if not failed:
+                executor.shutdown(wait=True)
 
-                    # --- Emit sweep_delta tokens ---
-                    current_state = _extract_sweep_state(tokens, L)
-                    if prev_key in prev_state:
-                        deltas = _make_sweep_deltas(
-                            prev_state[prev_key], current_state,
-                            T_from=prev_state[prev_key]["T"], T_to=T,
-                            provenance=_make_provenance(
-                                model, L, T, seed, sweep_idx, config,
-                            ),
-                        )
-                        all_tokens.extend(deltas)
-                        # Write deltas to their own JSONL
-                        delta_file = output_dir / (
-                            f"deltas_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
-                        )
-                        with delta_file.open("w") as f:
-                            for d in deltas:
-                                f.write(json.dumps(d, default=json_default) + "\n")
+    # --- Emit sweep_delta tokens in canonical (model, L, seed, T) order ---
+    total_tokens = 0
+    prev_state: dict[str, dict[str, Any]] = {}
+    for sweep_idx, model, L, _r_max, seed, T in jobs:
+        current_state, n_tokens = sweep_results[sweep_idx]
+        total_tokens += n_tokens
+        prev_key = f"{model}_{L}_{seed}"
+        if prev_key in prev_state:
+            deltas = _make_sweep_deltas(
+                prev_state[prev_key], current_state,
+                T_from=prev_state[prev_key]["T"], T_to=T,
+                provenance=_make_provenance(
+                    model, L, T, seed, sweep_idx, config,
+                ),
+            )
+            total_tokens += len(deltas)
+            # Write deltas to their own JSONL
+            delta_file = output_dir / (
+                f"deltas_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+            )
+            with delta_file.open("w") as f:
+                for d in deltas:
+                    f.write(json.dumps(d, default=json_default) + "\n")
 
-                    current_state["T"] = T
-                    prev_state[prev_key] = current_state
-                    sweep_idx += 1
+        current_state = dict(current_state)
+        current_state["T"] = T
+        prev_state[prev_key] = current_state
 
-    logger.info("reproduce complete: %d total tokens emitted.", len(all_tokens))
+    logger.info("reproduce complete: %d total tokens emitted.", total_tokens)
 
     # --- Run multi-seed aggregation ---
     from topostream.aggregate.confidence import aggregate_results_dir
@@ -531,6 +711,15 @@ def _build_parser() -> argparse.ArgumentParser:
     # reproduce
     p_rep = sub.add_parser("reproduce", help="Full reproduce run")
     p_rep.add_argument("--config", required=True, help="Path to YAML config")
+    p_rep.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=None,
+        help=(
+            "Number of worker processes for parallel sweeps (>= 1). "
+            "Overrides 'workers' in YAML config; defaults to CPU count."
+        ),
+    )
 
     # sweep
     p_sw = sub.add_parser("sweep", help="Single temperature sweep")

@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
-from topostream.extract.pairing import minimum_image_distance
+from topostream.extract.pairing import minimum_image_distance, wrap_periodic_coords
 from topostream.io.json_utils import json_default
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,10 @@ _EPS: float = 1e-12
 # Allowed provenance.model values (from schemas/topology_event_stream.schema.json).
 ALLOWED_MODELS: frozenset[str] = frozenset({"XY", "clock6", "map_mode"})
 
+# Reusable JSON encoders to avoid per-call encoder construction and unbuffered writes.
+_AGGREGATE_JSON_ENCODER = json.JSONEncoder(indent=2, default=json_default)
+_TOKEN_JSON_ENCODER = json.JSONEncoder(default=json_default)
+
 
 def _validate_model_name(model: Any) -> str:
     """Validate provenance.model against allowed schema identifiers.
@@ -52,6 +56,8 @@ def _validate_model_name(model: Any) -> str:
         raise ValueError(
             f"Invalid provenance.model: expected non-empty string, got {model!r}"
         )
+    if model in ALLOWED_MODELS:
+        return model
     if (
         "/" in model
         or "\\" in model
@@ -63,11 +69,9 @@ def _validate_model_name(model: Any) -> str:
         raise ValueError(
             f"Invalid provenance.model {model!r}: path traversal or separator characters are not allowed"
         )
-    if model not in ALLOWED_MODELS:
-        raise ValueError(
-            f"Unsupported provenance.model {model!r}; allowed models: {sorted(ALLOWED_MODELS)}"
-        )
-    return model
+    raise ValueError(
+        f"Unsupported provenance.model {model!r}; allowed models: {sorted(ALLOWED_MODELS)}"
+    )
 
 
 def _validate_condition_params(L: Any, T: Any, seed: Any | None = None) -> tuple[int, float]:
@@ -124,18 +128,22 @@ def aggregate_results_dir(
         logger.warning("No token files found in %s", results_dir)
         return {}
 
-    # Collect vortex tokens grouped by condition key.
+    # Collect vortex tokens grouped by condition key and cache all parsed tokens
+    # per resolved file path so _update_token_files does not re-read/re-parse them.
     condition_seeds: dict[tuple[str, int, float], dict[int, list[dict]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    parsed_tokens_by_file: dict[Path, list[dict]] = {}
 
     for tf in token_files:
+        file_tokens: list[dict] = []
         with tf.open() as f:
             for line in f:
                 line = line.strip()
                 if not line:
                     continue
                 tok = json.loads(line)
+                file_tokens.append(tok)
                 if tok.get("token_type") != "vortex":
                     continue
                 prov = tok.get("provenance")
@@ -148,10 +156,12 @@ def aggregate_results_dir(
                 key = (model, L, T)
                 seed = prov["seed"]
                 condition_seeds[key][seed].append(tok)
+        parsed_tokens_by_file[tf.resolve()] = file_tokens
 
     results: dict[tuple[str, int, float], dict] = {}
 
-    for cond_key, seeds_dict in sorted(condition_seeds.items()):
+    for cond_key in sorted(condition_seeds.keys()):
+        seeds_dict = condition_seeds.pop(cond_key)
         model, L, T = cond_key
         summary = compute_condition_aggregate(
             seeds_dict, model=model, L=L, T=T,
@@ -164,11 +174,17 @@ def aggregate_results_dir(
             results_dir, f"aggregate_{model}_{L}x{L}_T{T:.4f}.json",
         )
         with agg_file.open("w") as f:
-            json.dump(summary, f, indent=2, default=json_default)
+            f.write(_AGGREGATE_JSON_ENCODER.encode(summary))
         logger.info("Wrote aggregate: %s", agg_file.name)
 
         # Update per-seed token files with real confidence values.
-        _update_token_files(results_dir, cond_key, summary, seeds_dict)
+        _update_token_files(
+            results_dir,
+            cond_key,
+            summary,
+            seeds_dict,
+            parsed_tokens_by_file=parsed_tokens_by_file,
+        )
 
     return results
 
@@ -273,16 +289,6 @@ def compute_per_vortex_confidence(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _wrap_periodic_coords(coords: np.ndarray, L: float) -> np.ndarray:
-    """Wrap 2D coordinates into [0, L) for periodic cKDTree queries.
-
-    Clamps values >= L to 0.0 to guard against IEEE-754 rounding of tiny
-    negative values (e.g. ``np.mod(-1e-17, L) == L``).
-    """
-    wrapped = np.mod(coords, L)
-    wrapped[wrapped >= L] = 0.0
-    return wrapped
-
 
 def _build_consensus_clusters(
     all_vortices: list[dict],
@@ -322,7 +328,7 @@ def _build_consensus_clusters(
 
         all_neighbors = None
         if match_tolerance >= 0.0:
-            coords = _wrap_periodic_coords(
+            coords = wrap_periodic_coords(
                 np.array([(v["x"], v["y"]) for v in candidates], dtype=np.float64),
                 box_L,
             )
@@ -405,7 +411,7 @@ def _build_centroid_index(
         if len(charge_clusters) == 1:
             index[charge] = (None, charge_clusters)
         else:
-            coords = _wrap_periodic_coords(
+            coords = wrap_periodic_coords(
                 np.array(
                     [(c["x"], c["y"]) for c in charge_clusters],
                     dtype=np.float64,
@@ -421,6 +427,7 @@ def _update_token_files(
     cond_key: tuple[str, int, float],
     summary: dict,
     seeds_dict: dict[int, list[dict]],
+    parsed_tokens_by_file: dict[Path, list[dict]] | None = None,
 ) -> None:
     """Write aggregated token files with updated vortex.confidence values.
 
@@ -438,6 +445,7 @@ def _update_token_files(
     consensus = summary["consensus_vortices"]
     centroid_index = _build_centroid_index(consensus, L)
     box_L = float(L)
+    encode_token = _TOKEN_JSON_ENCODER.encode
 
     for seed, _ in seeds_dict.items():
         _validate_condition_params(L, T, seed)
@@ -451,18 +459,30 @@ def _update_token_files(
             results_dir, f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
         )
 
-        tokens: list[dict] = []
+        cached_tokens = (
+            parsed_tokens_by_file.pop(src_file, None)
+            if parsed_tokens_by_file is not None
+            else None
+        )
         vortices_by_charge: dict[int, list[tuple[dict, float, float]]] = defaultdict(list)
-        with src_file.open() as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                tok = json.loads(line)
-                tokens.append(tok)
+        if cached_tokens is not None:
+            tokens = cached_tokens
+            for tok in tokens:
                 if tok.get("token_type") == "vortex":
                     v = tok["vortex"]
                     vortices_by_charge[v["charge"]].append((tok, v["x"], v["y"]))
+        else:
+            tokens = []
+            with src_file.open() as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    tok = json.loads(line)
+                    tokens.append(tok)
+                    if tok.get("token_type") == "vortex":
+                        v = tok["vortex"]
+                        vortices_by_charge[v["charge"]].append((tok, v["x"], v["y"]))
 
         for charge, items in vortices_by_charge.items():
             entry = centroid_index.get(charge)
@@ -479,7 +499,7 @@ def _update_token_files(
                     tok["vortex"]["confidence"] = conf
                 continue
 
-            q_coords = _wrap_periodic_coords(
+            q_coords = wrap_periodic_coords(
                 np.array([(x, y) for _, x, y in items], dtype=np.float64),
                 box_L,
             )
@@ -504,6 +524,6 @@ def _update_token_files(
                 else:
                     tok["vortex"]["confidence"] = charge_clusters[int(idxs[m, 0])]["confidence"]
 
+        payload = "\n".join(map(encode_token, tokens)) + "\n" if tokens else ""
         with dst_file.open("w") as f:
-            for tok in tokens:
-                f.write(json.dumps(tok, default=json_default) + "\n")
+            f.write(payload)

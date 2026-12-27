@@ -53,7 +53,7 @@ Six peaks expected at multiples of π/3 in the clock-ordered phase.
 
 For the XY model, H = −J Σ_{bonds} cos(θᵢ − θⱼ):
 
-    Υ = (1/L²) × [ ⟨Σ_x cos(θᵢ−θⱼ)⟩ − (1/T) × ⟨(Σ_x sin(θᵢ−θⱼ))²⟩ ]
+    Υ = (J/L²) × [ ⟨Σ_x cos(θᵢ−θⱼ)⟩ − (J/T) × ⟨(Σ_x sin(θᵢ−θⱼ))²⟩ ]
 
 where Σ_x runs over all horizontal bonds only (twist in x-direction).
 

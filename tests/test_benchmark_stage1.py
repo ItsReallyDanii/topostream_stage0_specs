@@ -259,3 +259,42 @@ class TestBenchmarkHashes:
         c = benchmark_outputs["counts"]
         assert abs(c["helicity"] - es["helicity"]) < 1e-6
         assert abs(c["helicity_err"] - es["helicity_err"]) < 1e-6
+
+    def test_ferromagnetic_physics_bounds_and_quarantine_provenance(self, benchmark_outputs):
+        """Verify regenerated Stage 1 goldens are ferromagnetic and 47c368ee is quarantined."""
+        summary_path = BENCH_DIR / _MANIFEST["artifacts"]["summary_json"]
+        with summary_path.open() as f:
+            summary = json.load(f)
+        assert 0.4 <= summary["upsilon"] <= 0.9, (
+            f"Regenerated Stage 1 upsilon={summary['upsilon']} outside ferromagnetic range"
+        )
+        assert summary["n_vortices"] <= 20, (
+            f"Regenerated Stage 1 n_vortices={summary['n_vortices']} exceeds ferromagnetic bound"
+        )
+        assert _MANIFEST.get("verification", {}).get("equilibrium_gate_passed") is True
+
+        prov_path = BENCH_DIR / "quarantine" / "provenance.json"
+        assert prov_path.exists(), "Missing quarantine/provenance.json"
+        with prov_path.open() as f:
+            prov = json.load(f)
+        assert prov["valid"] is False
+        assert prov["source_commit_short"] == "47c368ee"
+        assert prov["contaminated_observables"]["n_vortices"] == 98
+        assert prov["contaminated_observables"]["upsilon"] < -0.7
+
+        for art in prov["quarantined_artifacts"].values():
+            q_file = REPO_ROOT / art["quarantine_path"]
+            assert q_file.exists(), f"Missing quarantined artifact: {q_file}"
+
+    def test_regenerate_gate_refuses_antiferromagnetic_output(self):
+        """verify_before_regenerate refuses to overwrite goldens on contaminated helicity."""
+        from benchmarks.stage1_xy_single_sweep.run_benchmark import verify_before_regenerate
+
+        bad_actual = {
+            "counts": {
+                "helicity": -0.780643,
+                "n_vortex_tokens": 98,
+            }
+        }
+        with pytest.raises(RuntimeError, match="REFUSING TO REGENERATE"):
+            verify_before_regenerate(bad_actual)

@@ -17,6 +17,15 @@ pip install -e ".[dev]"
 make test
 python -m pytest tests/test_benchmark_stage1.py -v
 ./scripts/sync_main_ruleset.sh --check-local
+
+# Build wheel/sdist and verify the built wheel in a clean venv outside the repository
+python -m pip install build
+rm -rf dist && python -m build
+SMOKE_DIR="$(mktemp -d)"
+python -m venv "${SMOKE_DIR}/venv"
+"${SMOKE_DIR}/venv/bin/pip" install dist/topostream-*.whl
+(cd "${SMOKE_DIR}" && "${SMOKE_DIR}/venv/bin/python" -c "from topostream.io.schema_validate import validate_token; validate_token({'schema_version':'1.1.0','token_type':'vortex','provenance':{'model':'XY','L':16,'T':0.5,'seed':42,'sweep_index':0,'schema_version':'1.1.0'},'vortex':{'id':'v_0','x':5.0,'y':5.0,'charge':1,'strength':1.0,'confidence':0.9}})")
+rm -rf "${SMOKE_DIR}"
 ```
 
 ### What each command verifies
@@ -25,6 +34,7 @@ python -m pytest tests/test_benchmark_stage1.py -v
 - `make test`: Runs `python -m pytest tests/ -v` across the full pytest suite.
 - `python -m pytest tests/test_benchmark_stage1.py -v`: Runs the Stage 1 benchmark regression suite, verifying committed `frozen/` SHA-256 hashes against `manifest.json`, schema/structural invariants, and live rerun token counts and scalar observables (`helicity`, `helicity_err` within `1e-6`).
 - `./scripts/sync_main_ruleset.sh --check-local`: Verifies that `.github/rulesets/main.json` stays aligned with the CI job name in `.github/workflows/ci.yml`.
+- `python -m build` + clean-venv wheel smoke test: Builds the wheel and sdist and verifies that installing `dist/topostream-*.whl` outside the repository bundles `topology_event_stream.schema.json` and passes `validate_token` without `FileNotFoundError`.
 - `make benchmark-check` (optional same-machine check): Runs `python benchmarks/stage1_xy_single_sweep/run_benchmark.py --check`, comparing live rerun SHA-256 hashes against `manifest.json`. Per `benchmarks/stage1_xy_single_sweep/README.md`, byte-identical float64 hashes are only claimed on the same machine and package versions and are not enforced cross-platform in CI.
 
 ## Merge gate and branch ruleset
@@ -44,7 +54,12 @@ python -m pytest tests/test_benchmark_stage1.py -v
 ./scripts/sync_main_ruleset.sh --check --allow-unverified-auto-merge
 ```
 
-- `Ruleset Drift Audit` (`.github/workflows/ruleset-drift-audit.yml`) runs automatically on `pull_request` targeting `main` (running `--check-local`) and on `push` to `main` (running `--check --allow-unverified-auto-merge`) when `.github/rulesets/main.json`, `.github/workflows/ci.yml`, `.github/workflows/ruleset-drift-audit.yml`, or `scripts/sync_main_ruleset.sh` changes, in addition to its daily `schedule` and manual `workflow_dispatch` triggers.
+- `Ruleset Drift Audit` (`.github/workflows/ruleset-drift-audit.yml`) runs the read-only `audit-main-ruleset` job (`permissions: contents: read`, `GH_TOKEN: ${{ github.token }}`) automatically on `pull_request` targeting `main` (`--check-local`) and on `push` to `main` (`--check --allow-unverified-auto-merge`) when `.github/rulesets/main.json`, `.github/workflows/ci.yml`, `.github/workflows/ruleset-drift-audit.yml`, or `scripts/sync_main_ruleset.sh` changes, as well as on its daily `schedule` and default manual `workflow_dispatch` (`apply_ruleset=false`) triggers. When live drift is detected, `audit-main-ruleset` also checks whether the `ruleset-admin` environment is configured or still requires one-time admin bootstrap and prints tailored remediation steps.
+- Maintainers can also apply `.github/rulesets/main.json` and enable `allow_auto_merge=true` without local admin CLI setup via the gated `workflow_dispatch` apply path (`apply_ruleset=true`). One-time admin bootstrap requires creating the `ruleset-admin` GitHub environment with required reviewer approval and a `main`-only deployment branch policy, and storing `RULESET_ADMIN_TOKEN` (a least-privilege GitHub App installation token or fine-grained PAT scoped strictly to repository Administration read/write on this repository) as an environment secret. Before mutating live settings, the `apply-main-ruleset` job runs a preflight check that verifies `RULESET_ADMIN_TOKEN` presence and repository Administration access (`GET /repos/{owner}/{repo}` metadata and `GET /repos/{owner}/{repo}/rulesets`), failing fast with exact bootstrap steps if the environment, secret, or permission is missing, and then runs `./scripts/sync_main_ruleset.sh --apply --repo "${GITHUB_REPOSITORY}"` to apply `.github/rulesets/main.json` and verify `allow_auto_merge=true`:
+
+```bash
+gh workflow run ruleset-drift-audit.yml --ref main -f apply_ruleset=true
+```
 
 ## Guardrails
 

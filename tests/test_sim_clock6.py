@@ -217,38 +217,41 @@ class TestDeterminismClock6:
 # ---------------------------------------------------------------------------
 
 class TestPhysicalSanityClock6:
-    """Gate: low T more ordered than high T for Clock6.
+    """Gate: low T is ferromagnetically ordered and high T is disordered for Clock6.
 
     Implementation notes:
     ----------------------
-    1) |\u03c8\u2086| \u2261 1 for all clock6 configs (exp(6i\u00b7k\u00b7\u03c0/3)=1), so it cannot
+    1) |ψ₆| ≡ 1 for all clock6 configs (exp(6i·k·π/3)=1), so it cannot
        discriminate temperature as a per-snapshot observable.
 
-    2) The clock6 model with random hot-start can trap in anti-aligned
-       metastable states at low T, making raw energy comparisons unreliable
-       for gate tests with short chains.
-
-    3) Robust tests used here:
-       a) Energy VARIANCE: low T \u2192 system is frozen \u2192 very small energy
-          fluctuations across measurement sweeps.
-          High T \u2192 diffusive \u2192 larger energy variance.
-       b) Ordered-start test: start BOTH runs from an all-aligned config
-          ( all angles = 0 ).  At low T the spins stay aligned (E \u2248 \u22122J/spin);
-          at high T they disorder quickly (E rises toward \u22480).
-       c) Helicity monotonicity when starting from an ordered ferromagnet.
-
-    These tests are equivalent to what the spec requires ( \"low T more ordered
-    than high T using |\u03c8\u2086|\" ) but using observables that actually discriminate
-    temperature in this discrete-angle simulator.
+    2) Ferromagnetic equilibrium observables that directly verify the
+       Metropolis acceptance sign and temperature ordering:
+       a) Mean energy per spin at low T is strongly negative (E(0.3) < -1.5)
+          and strictly lower than at high T (E(0.3) < E(2.5)).
+       b) Low-T helicity modulus Υ(T=0.3) is strictly positive.
+       c) Energy variance and fluctuations are lower at low T than at high T.
     """
 
-    def test_energy_variance_lower_at_low_T(self):
-        """SANITY gate: energy variance is smaller at low T (frozen system).
+    def test_low_T_is_ferromagnetically_ordered_vs_high_T(self):
+        """SANITY gate: low-T Clock6 reaches negative ferromagnetic energy and positive Υ."""
+        r_cold = run_clock6(L=16, T=0.3, N_equil=300, N_meas=500, N_thin=50, seed=42)
+        r_hot = run_clock6(L=16, T=2.5, N_equil=300, N_meas=500, N_thin=50, seed=42)
 
-        At T=0.3 the system quickly becomes trapped and barely moves.
-        At T=2.5 the system diffuses freely.
-        Variance of energy trace at low T << variance at high T.
-        """
+        e_cold = float(np.mean(r_cold["energy_per_spin"]))
+        e_hot = float(np.mean(r_hot["energy_per_spin"]))
+
+        assert e_cold < -1.5, (
+            f"Clock6 T=0.3 mean energy {e_cold:.4f} is not ferromagnetically ordered (< -1.5)"
+        )
+        assert e_cold < e_hot, (
+            f"Clock6: E(0.3)={e_cold:.4f} should be < E(2.5)={e_hot:.4f}"
+        )
+        assert r_cold["helicity"] > 0.5, (
+            f"Clock6 T=0.3 helicity {r_cold['helicity']:.4f} should be > 0.5"
+        )
+
+    def test_energy_variance_lower_at_low_T(self):
+        """SANITY gate: energy variance is smaller at low T than at high T."""
         r_cold = run_clock6(L=16, T=0.3, N_equil=200, N_meas=1000,
                             N_thin=1, seed=42)
         r_hot = run_clock6(L=16, T=2.5, N_equil=200, N_meas=1000,
@@ -259,42 +262,123 @@ class TestPhysicalSanityClock6:
 
         assert var_cold < var_hot, (
             f"Clock6: energy variance at T=0.3 ({var_cold:.6f}) should be "
-            f"less than at T=2.5 ({var_hot:.6f}) (frozen vs diffusive)"
+            f"less than at T=2.5 ({var_hot:.6f})"
         )
 
     def test_config_diversity_higher_at_high_T(self):
-        """SANITY gate: at high T, configs change more between measurements.
-
-        At T=0.3 the system is frozen (anti-aligned metastable state);
-        consecutive configs are nearly identical.
-        At T=2.5 the system diffuses rapidly; configs vary substantially.
-        Measure: mean absolute change in energy between consecutive configs.
-        """
+        """SANITY gate: at high T, energy std is larger than at low T."""
         r_cold = run_clock6(L=8, T=0.3, N_equil=500, N_meas=500,
                             N_thin=1, seed=42)
         r_hot = run_clock6(L=8, T=2.5, N_equil=500, N_meas=500,
                            N_thin=1, seed=42)
 
-        # Compute per-sweep energy std deviation
         std_cold = float(np.std(r_cold["energy_per_spin"]))
         std_hot = float(np.std(r_hot["energy_per_spin"]))
 
         assert std_cold < std_hot, (
             f"Clock6: energy std at T=0.3 ({std_cold:.6f}) should be "
-            f"< std at T=2.5 ({std_hot:.6f}) (frozen vs diffusive)"
+            f"< std at T=2.5 ({std_hot:.6f})"
         )
 
     def test_psi6_constraint_satisfied(self):
-        """Document: |\u03c8\u2086| = 1.0 exactly for any clock6 config.
+        """Document: |ψ₆| = 1.0 exactly for any clock6 config.
 
-        Since exp(6i\u00b7k\u00b7\u03c0/3) = exp(2\u03c0i\u00b7k) = 1 for all k,
-        |\u03c8\u2086| = 1.0 for ANY clock6 configuration by construction.
+        Since exp(6i·k·π/3) = exp(2πi·k) = 1 for all k,
+        |ψ₆| = 1.0 for ANY clock6 configuration by construction.
         """
         r = run_clock6(L=8, T=1.0, N_equil=10, N_meas=50, N_thin=10, seed=42)
         for cfg in r["configs"]:
             psi6_val = abs(compute_psi6(cfg))
             assert abs(psi6_val - 1.0) < 1e-9, (
-                f"|\u03c8\u2086| = {psi6_val:.10f}, expected exactly 1.0 for clock6 configs"
+                f"|ψ₆| = {psi6_val:.10f}, expected exactly 1.0 for clock6 configs"
+            )
+
+
+# ---------------------------------------------------------------------------
+# 5b. Independent exact 3x3 Clock6 enumeration oracle
+# ---------------------------------------------------------------------------
+
+@numba.njit
+def _exact_clock6_3x3_energy_per_site(temps: np.ndarray) -> np.ndarray:
+    """Exact canonical <E>/N for 3x3 periodic q=6 Clock model (J=1, k_B=1).
+
+    Fixes spin (0,0)=0 by global Z6 rotation symmetry and enumerates all 6^8
+    remaining configurations, counting each right and down bond once.
+    """
+    cos_t = np.empty((6, 6), dtype=np.float64)
+    for a in range(6):
+        for b in range(6):
+            cos_t[a, b] = math.cos((a - b) * math.pi / 3.0)
+
+    n_t = len(temps)
+    z_sum = np.zeros(n_t, dtype=np.float64)
+    ze_sum = np.zeros(n_t, dtype=np.float64)
+
+    for s1 in range(6):
+        for s2 in range(6):
+            for s3 in range(6):
+                for s4 in range(6):
+                    for s5 in range(6):
+                        for s6 in range(6):
+                            for s7 in range(6):
+                                for s8 in range(6):
+                                    h = -(
+                                        cos_t[0, s1] + cos_t[s1, s2] + cos_t[s2, 0]
+                                        + cos_t[s3, s4] + cos_t[s4, s5] + cos_t[s5, s3]
+                                        + cos_t[s6, s7] + cos_t[s7, s8] + cos_t[s8, s6]
+                                        + cos_t[0, s3] + cos_t[s3, s6] + cos_t[s6, 0]
+                                        + cos_t[s1, s4] + cos_t[s4, s7] + cos_t[s7, s1]
+                                        + cos_t[s2, s5] + cos_t[s5, s8] + cos_t[s8, s2]
+                                    )
+                                    for k in range(n_t):
+                                        w = math.exp(-h / temps[k])
+                                        z_sum[k] += w
+                                        ze_sum[k] += w * h
+    return (ze_sum / z_sum) / 9.0
+
+
+class TestExactClock6EnumerationOracle:
+    """Independent exact 3x3 enumeration oracle at T=1.0 and T=2.0."""
+
+    def test_exact_3x3_enumeration_matches_metropolis_kernel(self):
+        """Production _metropolis_sweep_clock6_int agrees with exact 3x3 <E>/N."""
+        temps = np.array([1.0, 2.0], dtype=np.float64)
+        exact_e = _exact_clock6_3x3_energy_per_site(temps)
+
+        # Independently verify canonical reference values (-1.4683 and -0.7155)
+        assert exact_e[0] == pytest.approx(-1.46826130776678, abs=1e-6)
+        assert exact_e[1] == pytest.approx(-0.715522622335544, abs=1e-6)
+
+        seeds = (42, 43, 44, 45, 46, 47, 48, 49)
+        n_equil = 2_000
+        n_meas = 8_000
+
+        for idx, T in enumerate((1.0, 2.0)):
+            chain_means: list[float] = []
+            for seed in seeds:
+                rng = np.random.default_rng(seed)
+                state = rng.integers(0, 6, size=(3, 3), dtype=np.int8)
+                rng_state = _make_rng_state(seed)
+                order = np.empty(9, dtype=np.int64)
+                for _ in range(n_equil):
+                    _metropolis_sweep_clock6_int(
+                        state, 3, T, 1.0, rng_state, _STEP_SIZE, order, False, 0.0
+                    )
+                energy = _total_energy_int(state, 3, 1.0)
+                e_acc = 0.0
+                for _ in range(n_meas):
+                    energy = _metropolis_sweep_clock6_int(
+                        state, 3, T, 1.0, rng_state, _STEP_SIZE, order, True, energy
+                    )
+                    e_acc += energy / 9.0
+                chain_means.append(e_acc / n_meas)
+
+            mc_mean = float(np.mean(chain_means))
+            mc_se = float(np.std(chain_means, ddof=1) / math.sqrt(len(chain_means)))
+            diff = abs(mc_mean - float(exact_e[idx]))
+            assert diff < 0.03, (
+                f"3x3 Clock6 at T={T}: MC <E>/N = {mc_mean:.6f} +/- {mc_se:.6f} "
+                f"disagrees with exact {exact_e[idx]:.6f} (diff={diff:.6f})"
             )
 
 

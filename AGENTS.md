@@ -21,11 +21,7 @@ python -m pytest tests/test_benchmark_stage1.py -v
 # Build wheel/sdist and verify the built wheel in a clean venv outside the repository
 python -m pip install build
 rm -rf dist && python -m build
-SMOKE_DIR="$(mktemp -d)"
-python -m venv "${SMOKE_DIR}/venv"
-"${SMOKE_DIR}/venv/bin/pip" install dist/topostream-*.whl
-(cd "${SMOKE_DIR}" && "${SMOKE_DIR}/venv/bin/python" -c "from topostream.io.schema_validate import validate_token; validate_token({'schema_version':'1.1.0','token_type':'vortex','provenance':{'model':'XY','L':16,'T':0.5,'seed':42,'sweep_index':0,'schema_version':'1.1.0'},'vortex':{'id':'v_0','x':5.0,'y':5.0,'charge':1,'strength':1.0,'confidence':0.9}})")
-rm -rf "${SMOKE_DIR}"
+./scripts/smoke_test_wheel.sh
 ```
 
 ### What each command verifies
@@ -34,7 +30,7 @@ rm -rf "${SMOKE_DIR}"
 - `make test`: Runs `python -m pytest tests/ -v` across the full pytest suite.
 - `python -m pytest tests/test_benchmark_stage1.py -v`: Runs the Stage 1 benchmark regression suite, verifying committed `frozen/` SHA-256 hashes against `manifest.json`, schema/structural invariants, and live rerun token counts and scalar observables (`helicity`, `helicity_err` within `1e-6`).
 - `./scripts/sync_main_ruleset.sh --check-local`: Verifies that `.github/rulesets/main.json` stays aligned with the CI job name in `.github/workflows/ci.yml`.
-- `python -m build` + clean-venv wheel smoke test: Builds the wheel and sdist and verifies that installing `dist/topostream-*.whl` outside the repository bundles `topology_event_stream.schema.json` and passes `validate_token` without `FileNotFoundError`.
+- `python -m build` + `./scripts/smoke_test_wheel.sh`: Builds the wheel and sdist and verifies that installing `dist/topostream-*.whl` in a clean temporary venv outside the repository bundles `topology_event_stream.schema.json` and validates both valid and invalid tokens with `validate_token` without `FileNotFoundError`.
 - `make benchmark-check` (optional same-machine check): Runs `python benchmarks/stage1_xy_single_sweep/run_benchmark.py --check`, comparing live rerun SHA-256 hashes against `manifest.json`. Per `benchmarks/stage1_xy_single_sweep/README.md`, byte-identical float64 hashes are only claimed on the same machine and package versions and are not enforced cross-platform in CI.
 
 ## Merge gate and branch ruleset

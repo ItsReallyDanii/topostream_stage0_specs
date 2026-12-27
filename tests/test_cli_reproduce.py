@@ -318,6 +318,369 @@ class TestSchemaValidateHelper:
         assert custom_validator is not default_validator
         assert schema_validate._get_validator(custom_path.resolve()) is custom_validator
 
+    def test_fast_path_parity_with_jsonschema_valid_and_invalid(self):
+        """validate_token and validate_tokens match jsonschema.validate across valid tokens, bools, bounds, optional fields, and conditionals."""
+        import jsonschema
+        from topostream.io import schema_validate
+
+        with schema_validate._SCHEMA_PATH.open() as f:
+            schema = json.load(f)
+
+        base_prov = {
+            "model": "XY",
+            "L": 16,
+            "T": 0.5,
+            "seed": 42,
+            "sweep_index": 0,
+            "schema_version": "1.1.0",
+        }
+        full_prov = {
+            **base_prov,
+            "model": "map_mode",
+            "N_equil": 100,
+            "N_meas": 200,
+            "N_thin": 10,
+            "r_max_policy": "L/4",
+            "preprocessing_params": {"blur": 1.0},
+        }
+        null_pp_prov = {**base_prov, "preprocessing_params": None}
+        valid_vortex = {
+            "id": "v_0",
+            "x": 0.0,
+            "y": 5,
+            "charge": -1,
+            "strength": 1.5,
+            "confidence": 0.0,
+        }
+        valid_pair = {
+            "pair_id": "p_0",
+            "vortex_id": "v_0",
+            "antivortex_id": "v_1",
+            "separation_r": 0.0,
+            "r_max_used": 4.0,
+        }
+        valid_delta = {
+            "delta_type": "vortex_density_change",
+            "T_from": 0.5,
+            "T_to": 0.7,
+            "delta_value": -0.02,
+        }
+
+        valid_cases = [
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": full_prov,
+                "pair": valid_pair,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "sweep_delta",
+                "provenance": null_pp_prov,
+                "sweep_delta": {**valid_delta, "regime_label": "QLRO"},
+            },
+            {
+                "schema_version": "10.20.30",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "model": "clock6", "L": 8, "T": 1},
+                "vortex": {**valid_vortex, "charge": 1, "strength": 0.0, "confidence": 1.0},
+                "extra_unconstrained_field": [1, 2, 3],
+            },
+        ]
+
+        for tok in valid_cases:
+            assert schema_validate._fast_validate_canonical(tok) is True
+            jsonschema.validate(tok, schema)
+            validate_token(tok)
+        assert validate_tokens(valid_cases) == []
+
+        invalid_cases = [
+            # bool values in integer/number fields (Python bool is an int subclass)
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "L": True},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "T": True},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "seed": False},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "sweep_index": False},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "N_equil": True},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "charge": True},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "x": False},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": base_prov,
+                "pair": {**valid_pair, "separation_r": False},
+            },
+            # Out-of-range numbers
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "L": 7},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "T": 0},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "T": -0.5},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "sweep_index": -1},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "strength": 1.51},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "strength": -0.01},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "confidence": 1.01},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": base_prov,
+                "pair": {**valid_pair, "separation_r": -0.1},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": base_prov,
+                "pair": {**valid_pair, "r_max_used": -1.0},
+            },
+            # Invalid optional fields
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "N_meas": "200"},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "r_max_policy": 4},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": {**base_prov, "preprocessing_params": "not-a-dict"},
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "sweep_delta",
+                "provenance": base_prov,
+                "sweep_delta": {**valid_delta, "regime_label": "bogus"},
+            },
+            # Missing conditional payloads
+            {
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": base_prov,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "sweep_delta",
+                "provenance": base_prov,
+            },
+            # Cross-payload validation: valid vortex, but invalid pair also present
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": valid_vortex,
+                "pair": {"pair_id": "incomplete"},
+            },
+            # Cross-payload validation: valid pair, but invalid sweep_delta also present
+            {
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": base_prov,
+                "pair": valid_pair,
+                "sweep_delta": "not-an-object",
+            },
+            # Non-finite float violating maximum bound
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "strength": float("inf")},
+            },
+        ]
+
+        expected_errors = []
+        for idx, tok in enumerate(invalid_cases):
+            assert schema_validate._fast_validate_canonical(tok) is False
+            with pytest.raises(jsonschema.ValidationError) as expected_exc:
+                jsonschema.validate(tok, schema)
+            with pytest.raises(jsonschema.ValidationError) as actual_exc:
+                validate_token(tok)
+            assert actual_exc.value.message == expected_exc.value.message
+            expected_errors.append(f"Token {idx}: {expected_exc.value.message}")
+
+        assert validate_tokens(invalid_cases) == expected_errors
+
+    def test_fast_path_defers_ambiguous_edge_cases_to_jsonschema(self):
+        """Trailing newlines in schema_version and non-finite floats bypass the fast path and match jsonschema."""
+        import jsonschema
+        from topostream.io import schema_validate
+
+        with schema_validate._SCHEMA_PATH.open() as f:
+            schema = json.load(f)
+
+        base_prov = {
+            "model": "XY",
+            "L": 16,
+            "T": 0.5,
+            "seed": 42,
+            "sweep_index": 0,
+            "schema_version": "1.1.0",
+        }
+        valid_vortex = {
+            "id": "v_0",
+            "x": 5.0,
+            "y": 5.0,
+            "charge": 1,
+            "strength": 1.0,
+            "confidence": 0.9,
+        }
+
+        edge_cases = [
+            {
+                "schema_version": "1.1.0\n",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": valid_vortex,
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "x": float("inf")},
+            },
+            {
+                "schema_version": "1.1.0",
+                "token_type": "vortex",
+                "provenance": base_prov,
+                "vortex": {**valid_vortex, "confidence": float("nan")},
+            },
+        ]
+
+        for tok in edge_cases:
+            assert schema_validate._fast_validate_canonical(tok) is False
+            expected_err: str | None = None
+            try:
+                jsonschema.validate(tok, schema)
+            except jsonschema.ValidationError as exc:
+                expected_err = exc.message
+
+            if expected_err is None:
+                validate_token(tok)
+                assert validate_tokens([tok]) == []
+            else:
+                with pytest.raises(jsonschema.ValidationError) as actual_exc:
+                    validate_token(tok)
+                assert actual_exc.value.message == expected_err
+                assert validate_tokens([tok]) == [f"Token 0: {expected_err}"]
+
+    def test_fast_path_bypassed_when_schema_path_monkeypatched(self, tmp_path, monkeypatch):
+        """A canonical-valid token still fails if _SCHEMA_PATH is monkeypatched to a stricter schema."""
+        import jsonschema
+        from topostream.io import schema_validate
+
+        stricter_schema = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["must_exist"],
+        }
+        stricter_path = tmp_path / "stricter.schema.json"
+        stricter_path.write_text(json.dumps(stricter_schema))
+        monkeypatch.setattr(schema_validate, "_SCHEMA_PATH", stricter_path)
+
+        canonical_valid_tok = {
+            "schema_version": "1.1.0",
+            "token_type": "vortex",
+            "provenance": {
+                "model": "XY",
+                "L": 16,
+                "T": 0.5,
+                "seed": 42,
+                "sweep_index": 0,
+                "schema_version": "1.1.0",
+            },
+            "vortex": {
+                "id": "v_0",
+                "x": 5.0,
+                "y": 5.0,
+                "charge": 1,
+                "strength": 1.0,
+                "confidence": 0.9,
+            },
+        }
+        with pytest.raises(jsonschema.ValidationError, match="must_exist"):
+            validate_token(canonical_valid_tok)
+        errors = validate_tokens([canonical_valid_tok])
+        assert len(errors) == 1
+        assert "must_exist" in errors[0]
+
 
 # ---------------------------------------------------------------------------
 # Determinism

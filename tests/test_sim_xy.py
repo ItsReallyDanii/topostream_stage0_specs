@@ -18,13 +18,18 @@ Run with:
 from __future__ import annotations
 
 import math
+import time
 
 import numba
 import numpy as np
 import pytest
 
 from topostream.simulate.xy_numba import (
+    _STEP_SIZE,
+    _make_rng_state,
     _metropolis_sweep,
+    _run_xy_sweeps,
+    _total_energy,
     init_config,
     metropolis_sweep,
     run_xy,
@@ -247,6 +252,15 @@ class TestNumbaJit:
             "_metropolis_sweep is not Numba-jitted!"
         )
 
+    def test_cached_trig_helpers_are_jitted(self):
+        """_total_energy and _run_xy_sweeps must be Numba dispatchers."""
+        assert isinstance(_total_energy, numba.core.registry.CPUDispatcher), (
+            "_total_energy is not Numba-jitted!"
+        )
+        assert isinstance(_run_xy_sweeps, numba.core.registry.CPUDispatcher), (
+            "_run_xy_sweeps is not Numba-jitted!"
+        )
+
 
 # ---------------------------------------------------------------------------
 # 7. Thermalization check
@@ -271,3 +285,133 @@ class TestThermalization:
         E_late = np.mean(result["energy_per_spin"][-q:])
         # At low T, E_late should be ≤ E_early (more negative = lower energy)
         assert E_late <= E_early + 0.05, f"E_early={E_early:.4f}, E_late={E_late:.4f}"
+
+
+# ---------------------------------------------------------------------------
+# 8. Cached-trig equivalence, edge cases, and speedup regression
+# ---------------------------------------------------------------------------
+
+
+def _direct_bond_energy_per_spin(theta: np.ndarray, J: float = 1.0) -> float:
+    """Direct bond-sum energy per spin matching _metropolis_sweep."""
+    L = theta.shape[0]
+    e_right = np.cos(theta - np.roll(theta, -1, axis=1))
+    e_down = np.cos(theta - np.roll(theta, -1, axis=0))
+    return float(-J * np.sum(e_right + e_down) / (L * L))
+
+
+class TestCachedTrigEquivalenceAndRegression:
+    def test_matches_direct_bond_energy_within_1e12(self):
+        """Incremental energy trace matches direct bond-sum energy within 1e-12."""
+        L, T, J = 16, 0.9, 1.0
+        result = run_xy(L=L, T=T, J=J, N_equil=50, N_meas=200, N_thin=1, seed=42)
+        for cfg, e_inc in zip(
+            result["configs"], result["energy_per_spin"], strict=True
+        ):
+            e_direct = _direct_bond_energy_per_spin(cfg, J=J)
+            assert abs(e_inc - e_direct) <= 1e-12, (
+                f"Incremental energy {e_inc} differs from direct {e_direct} "
+                f"by {abs(e_inc - e_direct):.3e}"
+            )
+
+    def test_matches_baseline_metropolis_sweep_trajectory(self):
+        """Batched cached-trig run_xy matches single-sweep _metropolis_sweep."""
+        L, T, J = 16, 0.9, 1.0
+        N_equil, N_meas, N_thin, seed = 40, 120, 15, 42
+
+        # Baseline using _metropolis_sweep directly
+        theta_ref = init_config(L, seed)
+        rng_ref = _make_rng_state(seed)
+        for _ in range(N_equil):
+            _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
+        configs_ref = []
+        energy_ref = []
+        for sweep_idx in range(N_meas):
+            e = _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
+            energy_ref.append(e)
+            if sweep_idx % N_thin == 0:
+                configs_ref.append(theta_ref.copy())
+
+        result = run_xy(
+            L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
+        )
+
+        assert len(result["configs"]) == len(configs_ref)
+        for c_opt, c_ref in zip(result["configs"], configs_ref, strict=True):
+            np.testing.assert_allclose(c_opt, c_ref, atol=1e-12, rtol=0.0)
+        np.testing.assert_allclose(
+            result["energy_per_spin"], energy_ref, atol=1e-12, rtol=0.0
+        )
+
+    def test_edge_case_zero_equilibration_and_thin_one(self):
+        """N_equil=0 and N_thin=1 capture every measurement sweep cleanly."""
+        result = run_xy(L=8, T=1.0, N_equil=0, N_meas=25, N_thin=1, seed=42)
+        assert len(result["configs"]) == 25
+        assert len(result["energy_per_spin"]) == 25
+        for cfg, e_inc in zip(
+            result["configs"], result["energy_per_spin"], strict=True
+        ):
+            assert abs(e_inc - _direct_bond_energy_per_spin(cfg)) <= 1e-12
+
+    def test_edge_case_thin_greater_than_meas(self):
+        """N_thin > N_meas captures only sweep 0 and records all N_meas energies."""
+        result = run_xy(L=8, T=1.0, N_equil=5, N_meas=12, N_thin=50, seed=42)
+        assert len(result["configs"]) == 1
+        assert len(result["energy_per_spin"]) == 12
+        assert (
+            abs(
+                result["energy_per_spin"][0]
+                - _direct_bond_energy_per_spin(result["configs"][0])
+            )
+            <= 1e-12
+        )
+
+    def test_edge_case_meas_not_divisible_by_thin(self):
+        """N_meas not divisible by N_thin captures exact sweep_idx % N_thin == 0."""
+        result = run_xy(L=8, T=1.0, N_equil=5, N_meas=23, N_thin=10, seed=42)
+        # Captured at sweep indices 0, 10, 20 -> 3 configs
+        assert len(result["configs"]) == 3
+        assert len(result["energy_per_spin"]) == 23
+        for idx, sweep_idx in enumerate((0, 10, 20)):
+            assert (
+                abs(
+                    result["energy_per_spin"][sweep_idx]
+                    - _direct_bond_energy_per_spin(result["configs"][idx])
+                )
+                <= 1e-12
+            )
+
+    def test_edge_case_zero_meas_raises_no_configs(self):
+        """N_meas=0 avoids indexing errors and raises ValueError in helicity."""
+        with pytest.raises(ValueError, match="Need at least one configuration"):
+            run_xy(L=8, T=1.0, N_equil=5, N_meas=0, N_thin=10, seed=42)
+
+    def test_speedup_over_baseline_metropolis_sweep(self):
+        """Optimized run_xy is significantly faster than the baseline sweep loop."""
+        L, T, J = 32, 0.9, 1.0
+        N_equil, N_meas, N_thin, seed = 200, 800, 50, 42
+
+        # Warm up both JIT code paths
+        run_xy(L=8, T=T, J=J, N_equil=2, N_meas=2, N_thin=1, seed=seed)
+        theta_w = init_config(8, seed)
+        rng_w = _make_rng_state(seed)
+        _metropolis_sweep(theta_w, 8, T, J, rng_w, _STEP_SIZE)
+
+        t0 = time.perf_counter()
+        theta_ref = init_config(L, seed)
+        rng_ref = _make_rng_state(seed)
+        for _ in range(N_equil):
+            _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
+        for _ in range(N_meas):
+            _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
+        t_base = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
+        run_xy(L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed)
+        t_opt = time.perf_counter() - t0
+
+        speedup = t_base / t_opt
+        assert speedup > 1.5, (
+            f"Expected >1.5x speedup over baseline, got {speedup:.2f}x "
+            f"(base={t_base:.4f}s, opt={t_opt:.4f}s)"
+        )

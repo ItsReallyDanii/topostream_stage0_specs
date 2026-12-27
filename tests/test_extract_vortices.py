@@ -453,3 +453,208 @@ class TestTokenFields:
             assert tok["provenance"]["seed"] == 99
             assert tok["provenance"]["sweep_index"] == 7
             assert tok["provenance"]["T"] == 0.75
+
+
+# ---------------------------------------------------------------------------
+# Vectorized parity and performance regression tests
+# ---------------------------------------------------------------------------
+
+def _scalar_reference_extract_vortices(
+    theta: np.ndarray, provenance: dict
+) -> tuple[list[dict], int, list[tuple[int, int]]]:
+    """Scalar plaquette-loop reference implementation for bit-exact parity checks."""
+    from topostream.extract.vortices import (
+        _CHARGE_TOL,
+        _TWO_PI,
+        _make_vortex_token,
+        _validate_theta,
+    )
+
+    theta = np.asarray(theta, dtype=np.float64)
+    _validate_theta(theta)
+    L = theta.shape[0]
+    tokens: list[dict] = []
+    nan_skips = 0
+    bad_coords: list[tuple[int, int]] = []
+
+    for i in range(L):
+        for j in range(L):
+            A = theta[i, j]
+            B = theta[i, (j + 1) % L]
+            C = theta[(i + 1) % L, (j + 1) % L]
+            D = theta[(i + 1) % L, j]
+
+            if np.isnan(A) or np.isnan(B) or np.isnan(C) or np.isnan(D):
+                nan_skips += 1
+                continue
+
+            dAB = _wrap(B - A)
+            dBC = _wrap(C - B)
+            dCD = _wrap(D - C)
+            dDA = _wrap(A - D)
+
+            W_raw = (dAB + dBC + dCD + dDA) / _TWO_PI
+            charge = int(round(W_raw))
+
+            if abs(W_raw - charge) > _CHARGE_TOL:
+                bad_coords.append((i, j))
+                continue
+
+            if charge == 0:
+                continue
+
+            tokens.append(
+                _make_vortex_token(
+                    x=j + 0.5,
+                    y=i + 0.5,
+                    charge=charge,
+                    strength=abs(W_raw),
+                    provenance=provenance,
+                    row=i,
+                    col=j,
+                )
+            )
+    return tokens, nan_skips, bad_coords
+
+
+class TestVectorizedParityAndPerformance:
+    """Verify bit-exact parity with the scalar loop and vectorized speedup."""
+
+    @pytest.mark.parametrize("L", [16, 32, 64])
+    def test_clean_random_grid_bit_exact_parity(self, L: int):
+        rng = np.random.default_rng(seed=42 + L)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        prov = _prov(L=L, T=2.0, seed=42)
+
+        ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
+        vec_tokens = extract_vortices(theta, prov)
+
+        assert vec_tokens == ref_tokens
+
+    def test_nan_masked_grid_bit_exact_parity_no_warnings(self, caplog):
+        import logging
+        import warnings
+
+        L = 64
+        rng = np.random.default_rng(seed=43)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        nan_sites = rng.random(size=(L, L)) < 0.10
+        theta[nan_sites] = np.nan
+        prov = _prov(L=L, T=2.0, seed=43)
+
+        ref_tokens, ref_nan_skips, _ = _scalar_reference_extract_vortices(theta, prov)
+        assert ref_nan_skips > 0
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            with caplog.at_level(logging.INFO, logger="topostream.extract.vortices"):
+                vec_tokens = extract_vortices(theta, prov)
+
+        assert caught == [], f"Unexpected RuntimeWarnings: {[str(w.message) for w in caught]}"
+        assert vec_tokens == ref_tokens
+        assert any(
+            f"Skipped {ref_nan_skips} NaN-corner plaquettes." in rec.message
+            for rec in caplog.records
+        )
+
+    def test_non_integer_winding_parity_and_warnings(self, monkeypatch, caplog):
+        import logging
+        import topostream.extract.vortices as vortices_mod
+
+        L = 16
+        rng = np.random.default_rng(seed=44)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        theta[2, 3] = np.nan
+        prov = _prov(L=L, T=2.0, seed=44)
+
+        # Inject a slight perturbation into _wrap to create deterministic non-integer
+        # winding numbers without altering the normative _wrap implementation.
+        orig_wrap = vortices_mod._wrap
+
+        def _perturbed_wrap(dtheta):
+            return orig_wrap(dtheta) + 0.05
+
+        monkeypatch.setattr(vortices_mod, "_wrap", _perturbed_wrap)
+
+        # Scalar reference using the same perturbed wrap
+        ref_tokens: list[dict] = []
+        ref_bad_coords: list[tuple[int, int]] = []
+        for i in range(L):
+            for j in range(L):
+                A = theta[i, j]
+                B = theta[i, (j + 1) % L]
+                C = theta[(i + 1) % L, (j + 1) % L]
+                D = theta[(i + 1) % L, j]
+                if np.isnan(A) or np.isnan(B) or np.isnan(C) or np.isnan(D):
+                    continue
+                W_raw = (
+                    _perturbed_wrap(B - A)
+                    + _perturbed_wrap(C - B)
+                    + _perturbed_wrap(D - C)
+                    + _perturbed_wrap(A - D)
+                ) / vortices_mod._TWO_PI
+                charge = int(round(W_raw))
+                if abs(W_raw - charge) > vortices_mod._CHARGE_TOL:
+                    ref_bad_coords.append((i, j))
+                    continue
+                if charge != 0:
+                    ref_tokens.append(
+                        vortices_mod._make_vortex_token(
+                            x=j + 0.5,
+                            y=i + 0.5,
+                            charge=charge,
+                            strength=abs(W_raw),
+                            provenance=prov,
+                            row=i,
+                            col=j,
+                        )
+                    )
+
+        assert len(ref_bad_coords) > 0
+
+        with caplog.at_level(logging.INFO, logger="topostream.extract.vortices"):
+            vec_tokens = extract_vortices(theta, prov)
+
+        assert vec_tokens == ref_tokens
+        warn_records = [
+            rec.message
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING and "Non-integer winding" in rec.message
+        ]
+        assert len(warn_records) == len(ref_bad_coords)
+        for msg, (i, j) in zip(warn_records, ref_bad_coords):
+            assert f"at plaquette ({i}, {j}); skipping." in msg
+        assert any(
+            f"Skipped {len(ref_bad_coords)} non-integer winding plaquettes." in rec.message
+            for rec in caplog.records
+        )
+
+    def test_vectorized_speedup_L64(self):
+        import time
+
+        L = 64
+        rng = np.random.default_rng(seed=45)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        prov = _prov(L=L, T=2.0, seed=45)
+
+        # Warm-up
+        extract_vortices(theta, prov)
+        _scalar_reference_extract_vortices(theta, prov)
+
+        n_runs = 5
+        t0 = time.perf_counter()
+        for _ in range(n_runs):
+            ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
+        scalar_time = (time.perf_counter() - t0) / n_runs
+
+        t0 = time.perf_counter()
+        for _ in range(n_runs):
+            vec_tokens = extract_vortices(theta, prov)
+        vec_time = (time.perf_counter() - t0) / n_runs
+
+        assert vec_tokens == ref_tokens
+        speedup = scalar_time / vec_time
+        assert speedup >= 4.0, (
+            f"Expected >= 4.0x speedup on L=64 grid, got {speedup:.2f}x "
+            f"(scalar={scalar_time*1e3:.2f} ms, vec={vec_time*1e3:.2f} ms)"
+        )

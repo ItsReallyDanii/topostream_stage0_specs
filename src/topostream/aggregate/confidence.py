@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,64 @@ DEFAULT_MATCH_TOLERANCE: float = 1.0
 
 # Epsilon to avoid division by zero in stability formula.
 _EPS: float = 1e-12
+
+# Allowed provenance.model values (from schemas/topology_event_stream.schema.json).
+ALLOWED_MODELS: frozenset[str] = frozenset({"XY", "clock6", "map_mode"})
+
+
+def _validate_model_name(model: Any) -> str:
+    """Validate provenance.model against allowed schema identifiers.
+
+    Rejects non-string/empty values, path separators, drive prefixes,
+    null bytes, ``..`` segments, and models outside ``ALLOWED_MODELS``.
+    """
+    if not isinstance(model, str) or not model:
+        raise ValueError(
+            f"Invalid provenance.model: expected non-empty string, got {model!r}"
+        )
+    if (
+        "/" in model
+        or "\\" in model
+        or "\x00" in model
+        or ":" in model
+        or os.path.splitdrive(model)[0]
+        or ".." in Path(model).parts
+    ):
+        raise ValueError(
+            f"Invalid provenance.model {model!r}: path traversal or separator characters are not allowed"
+        )
+    if model not in ALLOWED_MODELS:
+        raise ValueError(
+            f"Unsupported provenance.model {model!r}; allowed models: {sorted(ALLOWED_MODELS)}"
+        )
+    return model
+
+
+def _validate_condition_params(L: Any, T: Any, seed: Any | None = None) -> tuple[int, float]:
+    """Validate numeric condition parameters interpolated into output filenames."""
+    if isinstance(L, bool) or not isinstance(L, int) or L <= 0:
+        raise ValueError(f"Invalid provenance.L: expected positive int, got {L!r}")
+    if isinstance(T, bool) or not isinstance(T, (int, float)) or not math.isfinite(float(T)):
+        raise ValueError(f"Invalid provenance.T: expected finite number, got {T!r}")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+        raise ValueError(f"Invalid provenance.seed: expected int, got {seed!r}")
+    return L, float(T)
+
+
+def _resolve_contained_path(base_dir: Path, filename: str) -> Path:
+    """Resolve *filename* inside *base_dir* and enforce direct containment.
+
+    Resolves both *base_dir* and the target path (following symlinks) and
+    raises ``ValueError`` if the resolved path escapes *base_dir* or is not
+    a direct child of *base_dir*.
+    """
+    resolved_base = base_dir.resolve()
+    candidate = (resolved_base / filename).resolve()
+    if not candidate.is_relative_to(resolved_base) or candidate.parent != resolved_base:
+        raise ValueError(
+            f"Resolved path {candidate} escapes results directory {resolved_base}"
+        )
+    return candidate
 
 
 # ---------------------------------------------------------------------------
@@ -76,8 +135,14 @@ def aggregate_results_dir(
                 tok = json.loads(line)
                 if tok.get("token_type") != "vortex":
                     continue
-                prov = tok["provenance"]
-                key = (prov["model"], prov["L"], prov["T"])
+                prov = tok.get("provenance")
+                if not isinstance(prov, dict):
+                    raise ValueError("Token missing valid 'provenance' object")
+                model = _validate_model_name(prov.get("model"))
+                L, T = _validate_condition_params(
+                    prov.get("L"), prov.get("T"), prov.get("seed"),
+                )
+                key = (model, L, T)
                 seed = prov["seed"]
                 condition_seeds[key][seed].append(tok)
 
@@ -92,7 +157,9 @@ def aggregate_results_dir(
         results[cond_key] = summary
 
         # Write condition-level aggregate artifact.
-        agg_file = results_dir / f"aggregate_{model}_{L}x{L}_T{T:.4f}.json"
+        agg_file = _resolve_contained_path(
+            results_dir, f"aggregate_{model}_{L}x{L}_T{T:.4f}.json",
+        )
         with agg_file.open("w") as f:
             json.dump(summary, f, indent=2, default=_json_default)
         logger.info("Wrote aggregate: %s", agg_file.name)
@@ -383,17 +450,25 @@ def _update_token_files(
     replaces the default 1.0 value.  Non-vortex tokens (pairs, sweep_deltas)
     are passed through unchanged.
     """
+    results_dir = Path(results_dir)
     model, L, T = cond_key
+    model = _validate_model_name(model)
+    L, T = _validate_condition_params(L, T)
     consensus = summary["consensus_vortices"]
     centroid_index = _build_centroid_index(consensus, L)
     box_L = float(L)
 
     for seed, _ in seeds_dict.items():
-        src_file = results_dir / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+        _validate_condition_params(L, T, seed)
+        src_file = _resolve_contained_path(
+            results_dir, f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
+        )
         if not src_file.exists():
             continue
 
-        dst_file = results_dir / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+        dst_file = _resolve_contained_path(
+            results_dir, f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl",
+        )
 
         tokens: list[dict] = []
         vortices_by_charge: dict[int, list[tuple[dict, float, float]]] = defaultdict(list)

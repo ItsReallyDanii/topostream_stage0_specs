@@ -1020,3 +1020,165 @@ class TestScalingRegression:
             # Baseline O(N^2) + O(N*C) takes >3s-11s; cKDTree takes ~0.3s.
             assert elapsed < 1.5, f"N=5000 aggregation regressed: {elapsed:.3f}s"
 
+
+# ---------------------------------------------------------------------------
+# Tests: Path traversal & model validation protection (CWE-22)
+# ---------------------------------------------------------------------------
+
+class TestPathTraversalProtection:
+    """Reject untrusted provenance.model values and enforce directory containment."""
+
+    def test_rejects_traversal_model_with_prefix_subdir(self, tmp_path: Path):
+        """Reproduces CWE-22 payload: model='/../../escaped_canary' with aggregate_/ subdir."""
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        (results_dir / "aggregate_").mkdir()
+
+        crafted_tok = _make_vortex_token(
+            1.0, 1.0, +1, seed=1, model="/../../escaped_canary", L=16, T=1.0,
+        )
+        token_file = results_dir / "tokens_test.jsonl"
+        token_file.write_text(json.dumps(crafted_tok) + "\n")
+
+        with pytest.raises(ValueError, match="provenance.model"):
+            aggregate_results_dir(results_dir)
+
+        canary = tmp_path / "escaped_canary_16x16_T1.0000.json"
+        assert not canary.exists()
+
+    @pytest.mark.parametrize(
+        "bad_model",
+        [
+            "/../../escaped_canary",
+            "../escape",
+            "..\\escape",
+            "XY/../../escape",
+            "C:XY",
+            "unknown_model",
+            "",
+            None,
+            123,
+        ],
+    )
+    def test_aggregate_results_dir_rejects_invalid_models(self, tmp_path: Path, bad_model):
+        """All invalid, non-string, empty, or traversal model values raise ValueError."""
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+
+        tok = _make_vortex_token(1.0, 1.0, +1, seed=42, model="XY", L=16, T=1.0)
+        tok["provenance"]["model"] = bad_model
+        (results_dir / "tokens_bad.jsonl").write_text(json.dumps(tok) + "\n")
+
+        with pytest.raises(ValueError):
+            aggregate_results_dir(results_dir)
+
+    @pytest.mark.parametrize(
+        "bad_model",
+        [
+            "/../../escaped_canary",
+            "../escape",
+            "unknown_model",
+            "",
+            None,
+        ],
+    )
+    def test_update_token_files_rejects_invalid_models(self, tmp_path: Path, bad_model):
+        """Direct calls to _update_token_files reject invalid/traversal model values."""
+        from topostream.aggregate.confidence import _update_token_files
+
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        (results_dir / "tokens_").mkdir()
+        (results_dir / "tokens_aggregated_").mkdir()
+
+        summary = {"consensus_vortices": []}
+        seeds_dict = {1: [_make_vortex_token(1.0, 1.0, +1, seed=1, L=16, T=1.0)]}
+
+        with pytest.raises(ValueError):
+            _update_token_files(results_dir, (bad_model, 16, 1.0), summary, seeds_dict)
+
+        assert not list(tmp_path.glob("escaped_canary*"))
+
+    def test_rejects_symlink_escape_for_aggregate_output(self, tmp_path: Path):
+        """Symlink inside results_dir pointing outside must be rejected before writing."""
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        outside_target = tmp_path / "outside.json"
+
+        tok = _make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
+        (results_dir / "tokens_XY_16x16_T1.0000_seed0042.jsonl").write_text(
+            json.dumps(tok) + "\n"
+        )
+        (results_dir / "aggregate_XY_16x16_T1.0000.json").symlink_to(outside_target)
+
+        with pytest.raises(ValueError, match="escapes results directory"):
+            aggregate_results_dir(results_dir)
+
+        assert not outside_target.exists()
+
+    def test_rejects_symlink_escape_for_token_src_and_dst(self, tmp_path: Path):
+        """Symlinks at src_file or dst_file pointing outside results_dir must be rejected."""
+        from topostream.aggregate.confidence import _update_token_files
+
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        outside_src = tmp_path / "outside_src.jsonl"
+        tok = _make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
+        outside_src.write_text(json.dumps(tok) + "\n")
+
+        summary = compute_condition_aggregate({42: [tok]}, model="XY", L=16, T=1.0)
+
+        # Case 1: src_file is a symlink pointing outside results_dir
+        src_link = results_dir / "tokens_XY_16x16_T1.0000_seed0042.jsonl"
+        src_link.symlink_to(outside_src)
+        with pytest.raises(ValueError, match="escapes results directory"):
+            _update_token_files(results_dir, ("XY", 16, 1.0), summary, {42: [tok]})
+        src_link.unlink()
+
+        # Case 2: dst_file is a symlink pointing outside results_dir
+        src_real = results_dir / "tokens_XY_16x16_T1.0000_seed0042.jsonl"
+        src_real.write_text(json.dumps(tok) + "\n")
+        outside_dst = tmp_path / "outside_dst.jsonl"
+        dst_link = results_dir / "tokens_aggregated_XY_16x16_T1.0000_seed0042.jsonl"
+        dst_link.symlink_to(outside_dst)
+        with pytest.raises(ValueError, match="escapes results directory"):
+            _update_token_files(results_dir, ("XY", 16, 1.0), summary, {42: [tok]})
+        assert not outside_dst.exists()
+
+    @pytest.mark.parametrize("model", ["XY", "clock6", "map_mode"])
+    def test_all_schema_valid_models_succeed(self, tmp_path: Path, model: str):
+        """All schema-allowed model names produce expected aggregate and token files."""
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        tok = _make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=16, T=1.0)
+        (results_dir / f"tokens_{model}_16x16_T1.0000_seed0042.jsonl").write_text(
+            json.dumps(tok) + "\n"
+        )
+
+        results = aggregate_results_dir(results_dir)
+        assert (model, 16, 1.0) in results
+        assert (results_dir / f"aggregate_{model}_16x16_T1.0000.json").exists()
+        assert (results_dir / f"tokens_aggregated_{model}_16x16_T1.0000_seed0042.jsonl").exists()
+
+    def test_cli_aggregate_rejects_traversal_without_creating_canary(self, tmp_path: Path):
+        """CLI `python -m topostream.cli aggregate` fails safely on traversal payload."""
+        import subprocess
+        import sys
+
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        (results_dir / "aggregate_").mkdir()
+
+        crafted_tok = _make_vortex_token(
+            1.0, 1.0, +1, seed=1, model="/../../escaped_canary", L=16, T=1.0,
+        )
+        (results_dir / "tokens_test.jsonl").write_text(json.dumps(crafted_tok) + "\n")
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "topostream.cli", "aggregate", "--results-dir", str(results_dir)],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode != 0
+        assert not (tmp_path / "escaped_canary_16x16_T1.0000.json").exists()
+

@@ -134,8 +134,13 @@ def run_benchmark() -> dict:
     jsonl_content = jsonl_path.read_text(encoding="utf-8")
     tok_sha256 = hashlib.sha256(jsonl_content.encode()).hexdigest()
 
+    canonical_summary_keys = {
+        "model", "L", "T", "seed",
+        "n_vortices", "n_pairs", "f_paired",
+        "upsilon", "upsilon_err",
+    }
     summary_canonical = json.dumps(
-        {k: summary[k] for k in sorted(summary)},
+        {k: summary[k] for k in sorted(canonical_summary_keys)},
         sort_keys=True,
     )
     sum_sha256 = hashlib.sha256(summary_canonical.encode()).hexdigest()

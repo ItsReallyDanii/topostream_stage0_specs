@@ -394,3 +394,92 @@ class TestCachedTrigEquivalenceAndRegression:
             f"Expected >1.5x speedup over baseline, got {speedup:.2f}x "
             f"(base={t_base:.4f}s, opt={t_opt:.4f}s)"
         )
+
+
+# ---------------------------------------------------------------------------
+# 9. L=8 XY equilibrium benchmark against independent von Mises heat-bath
+# ---------------------------------------------------------------------------
+
+def _xy_von_mises_heatbath_reference(
+    L: int, T: float, J: float, n_equil: int, n_meas: int, n_thin: int, seed: int
+) -> tuple[float, float]:
+    """Independent checkerboard von Mises heat-bath sampler for the 2-D XY model."""
+    from topostream.metrics.helicity import compute_helicity_ensemble
+
+    rng = np.random.default_rng(seed)
+    theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+    cb0 = [(i, j) for i in range(L) for j in range(L) if (i + j) % 2 == 0]
+    cb1 = [(i, j) for i in range(L) for j in range(L) if (i + j) % 2 == 1]
+    i0, j0 = np.array([p[0] for p in cb0]), np.array([p[1] for p in cb0])
+    i1, j1 = np.array([p[0] for p in cb1]), np.array([p[1] for p in cb1])
+
+    def update_sublattice(ii: np.ndarray, jj: np.ndarray) -> None:
+        sx = (
+            np.cos(theta[(ii + 1) % L, jj])
+            + np.cos(theta[(ii - 1) % L, jj])
+            + np.cos(theta[ii, (jj + 1) % L])
+            + np.cos(theta[ii, (jj - 1) % L])
+        )
+        sy = (
+            np.sin(theta[(ii + 1) % L, jj])
+            + np.sin(theta[(ii - 1) % L, jj])
+            + np.sin(theta[ii, (jj + 1) % L])
+            + np.sin(theta[ii, (jj - 1) % L])
+        )
+        R = np.hypot(sx, sy)
+        mu = np.arctan2(sy, sx)
+        kappa = (J / T) * R
+        new_angles = np.empty_like(R)
+        zero_mask = kappa < 1e-12
+        if np.any(zero_mask):
+            new_angles[zero_mask] = rng.uniform(-math.pi, math.pi, size=int(np.sum(zero_mask)))
+        if np.any(~zero_mask):
+            new_angles[~zero_mask] = rng.vonmises(mu[~zero_mask], kappa[~zero_mask])
+        theta[ii, jj] = np.arctan2(np.sin(new_angles), np.cos(new_angles))
+
+    for _ in range(n_equil):
+        update_sublattice(i0, j0)
+        update_sublattice(i1, j1)
+
+    energies = []
+    configs = []
+    for sw in range(n_meas):
+        update_sublattice(i0, j0)
+        update_sublattice(i1, j1)
+        if sw % n_thin == 0:
+            energies.append(reference_bond_energy_per_spin(theta, J=J))
+            configs.append(theta.copy())
+
+    hel, _ = compute_helicity_ensemble(configs, T, J)
+    return float(np.mean(energies)), float(hel)
+
+
+class TestEquilibriumBenchmarksXY:
+    """Canonical equilibrium benchmarks verifying ferromagnetic exp(-H/T) sampling."""
+
+    @pytest.mark.parametrize("T", [0.8, 1.5])
+    def test_L8_equilibrium_matches_von_mises_heatbath(self, T: float):
+        """L=8 run_xy agrees with independent conditional von Mises heat-bath sampler."""
+        mc_energies = []
+        mc_helicities = []
+        hb_energies = []
+        hb_helicities = []
+        for seed in (42, 43, 44, 45):
+            res = run_xy(L=8, T=T, J=1.0, N_equil=500, N_meas=2000, N_thin=10, seed=seed)
+            mc_energies.append(float(np.mean(res["energy_per_spin"])))
+            mc_helicities.append(float(res["helicity"]))
+            e_hb, h_hb = _xy_von_mises_heatbath_reference(8, T, 1.0, 200, 1000, 5, seed + 100)
+            hb_energies.append(e_hb)
+            hb_helicities.append(h_hb)
+
+        mc_e = float(np.mean(mc_energies))
+        hb_e = float(np.mean(hb_energies))
+        mc_h = float(np.mean(mc_helicities))
+        hb_h = float(np.mean(hb_helicities))
+
+        assert mc_e < 0.0
+        assert abs(mc_e - hb_e) < 0.05, f"L=8 XY T={T}: MC <e>={mc_e:.4f} vs HB={hb_e:.4f}"
+        assert abs(mc_h - hb_h) < 0.08, f"L=8 XY T={T}: MC Y={mc_h:.4f} vs HB={hb_h:.4f}"
+        if T < 1.0:
+            assert mc_h > 0.5
+

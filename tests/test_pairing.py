@@ -506,3 +506,173 @@ class TestDeterminism:
         assert ids1 == ids2
         # Same f_paired
         assert r1["f_paired"] == r2["f_paired"]
+
+
+# ---------------------------------------------------------------------------
+# Vectorized vs scalar reference parity
+# ---------------------------------------------------------------------------
+
+class TestVectorizedParity:
+    """Verify vectorized pair_vortices matches scalar minimum_image_distance
+    reference across periodic boundaries, rectangular defect counts, and
+    exact r_max cutoffs.
+    """
+
+    @staticmethod
+    def _scalar_reference_pair_vortices(
+        vortices: list[dict],
+        antivortices: list[dict],
+        L: int,
+        r_max: float | None = None,
+        provenance: dict | None = None,
+    ) -> dict:
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
+
+        if r_max is None:
+            r_max = L / 4.0
+        if provenance is None:
+            provenance = {}
+        n_v = len(vortices)
+        n_a = len(antivortices)
+        if n_v == 0 or n_a == 0:
+            return {
+                "pairs": [],
+                "unmatched_vortex_ids": [v["vortex"]["id"] for v in vortices],
+                "unmatched_antivortex_ids": [a["vortex"]["id"] for a in antivortices],
+                "f_paired": 0.0,
+            }
+
+        inf_cost = 1e9
+        cost = np.empty((n_v, n_a), dtype=np.float64)
+        for i, v_tok in enumerate(vortices):
+            v = v_tok["vortex"]
+            for j, a_tok in enumerate(antivortices):
+                a = a_tok["vortex"]
+                cost[i, j] = minimum_image_distance(
+                    v["x"], v["y"], a["x"], a["y"], L,
+                )
+        cost_masked = cost.copy()
+        cost_masked[cost > r_max] = inf_cost
+        row_ind, col_ind = linear_sum_assignment(cost_masked)
+
+        matched_v: set[int] = set()
+        matched_a: set[int] = set()
+        pairs: list[dict] = []
+        for i, j in zip(row_ind, col_ind):
+            if cost_masked[i, j] >= inf_cost:
+                continue
+            v_id = vortices[i]["vortex"]["id"]
+            a_id = antivortices[j]["vortex"]["id"]
+            pairs.append({
+                "schema_version": "1.1.0",
+                "token_type": "pair",
+                "provenance": provenance,
+                "pair": {
+                    "pair_id": f"pair_{v_id}_{a_id}",
+                    "vortex_id": v_id,
+                    "antivortex_id": a_id,
+                    "separation_r": float(cost[i, j]),
+                    "r_max_used": float(r_max),
+                },
+            })
+            matched_v.add(i)
+            matched_a.add(j)
+
+        unmatched_v_ids = [
+            vortices[i]["vortex"]["id"] for i in range(n_v) if i not in matched_v
+        ]
+        unmatched_a_ids = [
+            antivortices[j]["vortex"]["id"] for j in range(n_a) if j not in matched_a
+        ]
+        total_defects = n_v + n_a
+        f_paired = (2.0 * len(pairs)) / total_defects if total_defects > 0 else 0.0
+        return {
+            "pairs": pairs,
+            "unmatched_vortex_ids": unmatched_v_ids,
+            "unmatched_antivortex_ids": unmatched_a_ids,
+            "f_paired": f_paired,
+        }
+
+    def test_periodic_boundary_parity(self):
+        """Pairs wrapping across x, y, and both periodic boundaries match scalar ref."""
+        L = 16
+        prov = _prov(L=L)
+        vortices = [
+            _make_vortex_token("v_xwrap", 0.5, 4.5, +1),
+            _make_vortex_token("v_ywrap", 7.5, 0.5, +1),
+            _make_vortex_token("v_diag", 0.5, 0.5, +1),
+            _make_vortex_token("v_far", 8.5, 8.5, +1),
+        ]
+        antivortices = [
+            _make_vortex_token("a_xwrap", 15.5, 4.5, -1),
+            _make_vortex_token("a_ywrap", 7.5, 14.5, -1),
+            _make_vortex_token("a_diag", 14.5, 15.5, -1),
+            _make_vortex_token("a_far", 13.5, 13.5, -1),
+        ]
+        for r_max in (2.0, 2.5, 4.0, 8.0):
+            got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+            ref = self._scalar_reference_pair_vortices(
+                vortices, antivortices, L, r_max=r_max, provenance=prov,
+            )
+            assert got == ref
+            _validate_pair_tokens(got["pairs"])
+
+    @pytest.mark.parametrize("n_v,n_a", [(12, 7), (7, 12), (1, 5), (5, 1)])
+    def test_rectangular_counts_parity(self, n_v: int, n_a: int):
+        """Rectangular defect counts (n_v != n_a) match scalar reference exactly."""
+        import numpy as np
+
+        L = 32
+        prov = _prov(L=L)
+        rng = np.random.default_rng(1234 + n_v * 31 + n_a)
+        vortices = [
+            _make_vortex_token(
+                f"v{i:02d}", float(rng.integers(0, L)) + 0.5,
+                float(rng.integers(0, L)) + 0.5, +1,
+            )
+            for i in range(n_v)
+        ]
+        antivortices = [
+            _make_vortex_token(
+                f"a{j:02d}", float(rng.integers(0, L)) + 0.5,
+                float(rng.integers(0, L)) + 0.5, -1,
+            )
+            for j in range(n_a)
+        ]
+        for r_max in (L / 8.0, L / 4.0, L / 2.0):
+            got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+            ref = self._scalar_reference_pair_vortices(
+                vortices, antivortices, L, r_max=r_max, provenance=prov,
+            )
+            assert got == ref
+            _validate_pair_tokens(got["pairs"])
+
+    def test_exact_rmax_boundary_is_included(self):
+        """Pairs with separation exactly equal to r_max must stay matched (strict >)."""
+        L = 32
+        prov = _prov(L=L)
+        # v0–a0 has exact PBC distance 3.0; v1–a1 has exact PBC distance 5.0 (3-4-5 triangle)
+        vortices = [
+            _make_vortex_token("v0", 0.5, 0.5, +1),
+            _make_vortex_token("v1", 10.5, 10.5, +1),
+        ]
+        antivortices = [
+            _make_vortex_token("a0", 29.5, 0.5, -1),   # |29.5 - 0.5| = 29; L - 29 = 3.0
+            _make_vortex_token("a1", 13.5, 14.5, -1),  # hypot(3, 4) = 5.0
+        ]
+        for r_max in (3.0, 5.0, math.nextafter(3.0, 0.0)):
+            got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
+            ref = self._scalar_reference_pair_vortices(
+                vortices, antivortices, L, r_max=r_max, provenance=prov,
+            )
+            assert got == ref
+
+        # Specifically at r_max=3.0: v0-a0 (dist=3.0) matched, v1-a1 (dist=5.0) unmatched
+        res_at_3 = pair_vortices(vortices, antivortices, L, r_max=3.0, provenance=prov)
+        assert len(res_at_3["pairs"]) == 1
+        assert res_at_3["pairs"][0]["pair"]["vortex_id"] == "v0"
+        assert res_at_3["pairs"][0]["pair"]["separation_r"] == pytest.approx(3.0)
+        assert res_at_3["unmatched_vortex_ids"] == ["v1"]
+        assert res_at_3["unmatched_antivortex_ids"] == ["a1"]
+

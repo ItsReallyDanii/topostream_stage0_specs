@@ -42,7 +42,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BENCH_DIR = REPO_ROOT / "benchmarks" / "stage1_xy_single_sweep"
-FROZEN_DIR = BENCH_DIR / "frozen"   # committed, read by tests
 MANIFEST_PATH = BENCH_DIR / "manifest.json"
 SCHEMA_PATH = REPO_ROOT / "schemas" / "topology_event_stream.schema.json"
 
@@ -98,7 +97,7 @@ class TestBenchmarkInvariants:
     def test_all_tokens_schema_valid(self, benchmark_outputs):
         jsonl_path = BENCH_DIR / _MANIFEST["artifacts"]["tokens_jsonl"]
         with jsonl_path.open() as f:
-            for i, line in enumerate(f):
+            for line in f:
                 tok = json.loads(line.strip())
                 jsonschema.validate(tok, _SCHEMA)  # raises on failure
 

@@ -19,12 +19,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import datetime
 import json
 import logging
 import multiprocessing
 import os
-import sys
 from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 from pathlib import Path

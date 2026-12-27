@@ -74,7 +74,6 @@ PARAMS = {
 def run_benchmark() -> dict:
     """Execute pipeline and return dict of computed hashes + counts."""
     from topostream.extract.pairing import extract_and_pair_tokens
-    from topostream.metrics.clock import compute_psi6
     from topostream.simulate.xy_numba import run_xy
 
     p = PARAMS

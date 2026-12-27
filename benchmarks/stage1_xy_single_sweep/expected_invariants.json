@@ -26,7 +26,10 @@
     ],
     "f_paired_range": [0.0, 1.0],
     "n_vortices_positive": true,
-    "n_pairs_leq_n_vortices_div_2": true
+    "n_vortices_max": 20,
+    "n_pairs_leq_n_vortices_div_2": true,
+    "upsilon_positive": true,
+    "upsilon_range": [0.4, 0.9]
   },
   "spin_config_invariants": {
     "shape": [16, 16],

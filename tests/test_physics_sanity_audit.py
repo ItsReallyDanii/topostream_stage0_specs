@@ -125,35 +125,63 @@ class TestXYHelicityOrdering:
 
 
 # ---------------------------------------------------------------------------
-# 5. Vortex density ordering (weak gate — warn instead of fail if frozen)
+# 5. Vortex density ordering & low-T helicity (hard gates)
 # ---------------------------------------------------------------------------
 
 class TestVortexDensityOrdering:
     @pytest.mark.parametrize("model", ["XY", "clock6"])
     def test_rho_high_T_vs_low_T(self, model: str):
-        """ρ(T=2.0) > ρ(T=0.3) — or SKIP with warning if model appears frozen.
-
-        Both temperatures produce enough sweeps but some models may trap
-        at low T.  We only assert the high-T end has at least SOME vortices.
-        """
+        """Hard gate: ρ(T=2.0) > ρ(T=0.3) and low-T helicity Υ(0.3) > 0."""
         d_hi = _quick_diag(model, L=8, T=2.0)
         d_lo = _quick_diag(model, L=8, T=0.3)
 
-        if d_hi["rho"] == 0 and d_lo["rho"] == 0:
-            pytest.skip(f"{model}: both temperatures have ρ=0 at L=8 — "
-                        "likely frozen; no vortex ordering test possible.")
-            return  # pragma: no cover
+        assert d_lo["helicity"] > 0.0, (
+            f"{model}: low-T helicity Υ(0.3)={d_lo['helicity']:.4f} must be > 0"
+        )
+        assert d_hi["rho"] > d_lo["rho"], (
+            f"{model}: ρ(2.0)={d_hi['rho']:.5f} must strictly exceed "
+            f"ρ(0.3)={d_lo['rho']:.5f}"
+        )
 
-        # High T should have at least some vortices
-        assert d_hi["n_vortices"] >= 0, "n_vortices should not be negative"
 
-        if d_hi["rho"] <= d_lo["rho"]:
-            import warnings
-            warnings.warn(
-                f"{model}: ρ(2.0)={d_hi['rho']:.5f} ≤ ρ(0.3)={d_lo['rho']:.5f} "
-                "(model may be frozen/trapped at low T — not a test failure)",
-                stacklevel=1,
-            )
+class TestAuditScriptHardGate:
+    """Verify scripts/physics_sanity_audit.py hard-fails on broken physics."""
+
+    def test_evaluate_audit_checks_fails_on_inverted_rho_and_negative_helicity(self):
+        import importlib.util
+        from pathlib import Path
+
+        script_path = (
+            Path(__file__).resolve().parent.parent
+            / "scripts"
+            / "physics_sanity_audit.py"
+        )
+        spec = importlib.util.spec_from_file_location("physics_sanity_audit", script_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Valid ferromagnetic rows -> all pass
+        good_rows = [
+            {"T": 0.3, "mean_energy_per_spin": -1.85, "helicity": 0.90, "vortex_density_rho": 0.00},
+            {"T": 0.6, "mean_energy_per_spin": -1.65, "helicity": 0.78, "vortex_density_rho": 0.00},
+            {"T": 1.2, "mean_energy_per_spin": -1.10, "helicity": 0.15, "vortex_density_rho": 0.05},
+            {"T": 2.0, "mean_energy_per_spin": -0.55, "helicity": 0.01, "vortex_density_rho": 0.20},
+        ]
+        assert all(ok for _, ok in mod.evaluate_audit_checks("XY", good_rows))
+
+        # Broken rho(2.0) <= rho(0.3) -> hard failure
+        bad_rho_rows = [dict(r) for r in good_rows]
+        bad_rho_rows[0]["vortex_density_rho"] = 0.40
+        bad_rho_rows[3]["vortex_density_rho"] = 0.35
+        checks_rho = dict(mod.evaluate_audit_checks("XY", bad_rho_rows))
+        assert any(not ok for ok in checks_rho.values())
+
+        # Non-positive low-T helicity -> hard failure
+        bad_hel_rows = [dict(r) for r in good_rows]
+        bad_hel_rows[0]["helicity"] = -0.78
+        checks_hel = dict(mod.evaluate_audit_checks("XY", bad_hel_rows))
+        assert any(not ok for ok in checks_hel.values())
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 {
   "benchmark_name": "stage1_xy_single_sweep",
-  "created_at": "2026-03-05T23:02:27-06:00",
-  "repo_commit": "47c368ee2158a82f80cf982d682cb87cafc59f2c",
+  "created_at": "2026-12-27T11:37:41.381884+00:00",
+  "repo_commit": "3bf6737d1ef0002bd31b1567bbaac4328f28afa7",
   "parameters": {
     "model": "XY",
     "L": 16,
@@ -36,5 +36,11 @@
     "helicity": 0.6733479512761402,
     "helicity_err": 0.012309890267762679,
     "note": "Helicity values stored as reference; tests allow tolerance of 1e-6 for float comparison."
+  },
+  "verification": {
+    "equilibrium_gate_passed": true,
+    "verified_commit": "3bf6737d1ef0002bd31b1567bbaac4328f28afa7",
+    "quarantined_commit": "47c368ee2158a82f80cf982d682cb87cafc59f2c",
+    "quarantine_provenance": "quarantine/provenance.json"
   }
 }

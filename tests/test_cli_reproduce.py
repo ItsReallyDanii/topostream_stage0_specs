@@ -1135,3 +1135,89 @@ class TestParallelReproduce:
         with pytest.raises(RuntimeError, match="Sweep failed for model=XY"):
             _run_sweep_worker(job, 10, 20, 10, str(tmp_path), {})
 
+    def test_prewarm_called_before_pool_when_workers_gt_1(self, config_path, monkeypatch):
+        """cmd_reproduce pre-warms kernels once in parent before creating ProcessPoolExecutor."""
+        import types
+        from concurrent.futures import ProcessPoolExecutor as RealExecutor
+        from topostream.cli import _prewarm_numba_kernels, cmd_reproduce
+
+        events: list[tuple[str, Any]] = []
+
+        def _recording_prewarm(models):
+            events.append(("prewarm", list(models)))
+            return _prewarm_numba_kernels(models)
+
+        def _recording_executor(*args, **kwargs):
+            events.append(("executor", kwargs.get("max_workers")))
+            return RealExecutor(*args, **kwargs)
+
+        monkeypatch.setattr("topostream.cli._prewarm_numba_kernels", _recording_prewarm)
+        monkeypatch.setattr("topostream.cli.ProcessPoolExecutor", _recording_executor)
+
+        args = types.SimpleNamespace(config=str(config_path), workers=2)
+        cmd_reproduce(args)
+
+        assert events == [("prewarm", ["XY"]), ("executor", 2)]
+
+    def test_prewarm_not_called_when_workers_eq_1(self, config_path, monkeypatch):
+        """cmd_reproduce skips parent pre-warming when workers == 1."""
+        import types
+        from topostream.cli import cmd_reproduce
+
+        def _forbid_prewarm(models):
+            raise AssertionError("_prewarm_numba_kernels must not run when workers == 1")
+
+        monkeypatch.setattr("topostream.cli._prewarm_numba_kernels", _forbid_prewarm)
+
+        args = types.SimpleNamespace(config=str(config_path), workers=1)
+        cmd_reproduce(args)
+
+    def test_prewarm_restricts_to_configured_models_and_creates_no_files(self, tmp_path):
+        """_prewarm_numba_kernels caches only requested model + helicity kernels with no file output."""
+        import os
+        import subprocess
+        import sys
+
+        for model_list, expected_substrings, forbidden_substrings in [
+            (
+                ["XY"],
+                ["_run_xy_sweeps", "_total_energy", "_helicity_single_numba"],
+                ["_metropolis_sweep_clock6_int", "_angles_to_states", "_total_energy_int"],
+            ),
+            (
+                ["clock6"],
+                ["_metropolis_sweep_clock6_int", "_angles_to_states", "_total_energy_int", "_helicity_single_numba"],
+                ["_run_xy_sweeps", "_total_energy-"],
+            ),
+        ]:
+            cache_dir = tmp_path / f"cache_{'_'.join(model_list)}"
+            work_dir = tmp_path / f"work_{'_'.join(model_list)}"
+            cache_dir.mkdir()
+            work_dir.mkdir()
+            env = os.environ.copy()
+            env["NUMBA_CACHE_DIR"] = str(cache_dir)
+
+            subprocess.check_call(
+                [
+                    sys.executable,
+                    "-c",
+                    f"from topostream.cli import _prewarm_numba_kernels; _prewarm_numba_kernels({model_list!r})",
+                ],
+                cwd=work_dir,
+                env=env,
+            )
+
+            # No files created in working directory
+            assert list(work_dir.iterdir()) == []
+
+            cached_names = [p.name for p in cache_dir.rglob("*.nbi")]
+            for sub in expected_substrings:
+                assert any(sub in name for name in cached_names), (
+                    f"Expected {sub!r} in cached files {cached_names} for models={model_list}"
+                )
+            for sub in forbidden_substrings:
+                assert not any(sub in name for name in cached_names), (
+                    f"Did not expect {sub!r} in cached files {cached_names} for models={model_list}"
+                )
+
+

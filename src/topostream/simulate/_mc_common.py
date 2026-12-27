@@ -60,13 +60,13 @@ _ENERGY_RESYNC_INTERVAL: int = 1000
 # Numba-jitted angle wrapping & Xorshift64 PRNG
 # ===================================================================
 
-@numba.njit
+@numba.njit(cache=True)
 def _wrap(dtheta: float) -> float:
     """Normative angle wrap: arctan2(sin(Δθ), cos(Δθ)) — SPEC_FORMULAE §1."""
     return math.atan2(math.sin(dtheta), math.cos(dtheta))
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _xorshift_next(state: np.ndarray) -> np.uint64:
     """Advance xorshift64 state and return raw 64-bit value."""
     x = state[0]
@@ -77,21 +77,21 @@ def _xorshift_next(state: np.ndarray) -> np.uint64:
     return x
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _xorshift_uniform(state: np.ndarray) -> float:
     """Uniform float in [0, 1)."""
     v = _xorshift_next(state)
     return (v >> np.uint64(11)) / 9007199254740992.0  # / 2^53
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _xorshift_int(state: np.ndarray, n: int) -> int:
     """Uniform integer in [0, n)."""
     v = _xorshift_next(state)
     return int(v % np.uint64(n))
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _project_clock6(theta_prop: float, allowed: np.ndarray) -> float:
     """Project proposed angle to nearest q=6 clock state.
 
@@ -120,7 +120,7 @@ def _project_clock6(theta_prop: float, allowed: np.ndarray) -> float:
 # Shared Numba-jitted Metropolis sweep core
 # ===================================================================
 
-@numba.njit
+@numba.njit(cache=True)
 def _metropolis_sweep_core(
     theta: np.ndarray,
     L: int,
@@ -206,7 +206,7 @@ def _metropolis_sweep_core(
     return energy / n_sites
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _total_energy(
     cos_t: np.ndarray,
     sin_t: np.ndarray,
@@ -230,7 +230,7 @@ def _total_energy(
     return energy
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _run_xy_sweeps(
     theta: np.ndarray,
     cos_t: np.ndarray,
@@ -322,7 +322,7 @@ def _run_xy_sweeps(
     return energy
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _angle_to_state(angle: float, allowed: np.ndarray) -> np.int8:
     """Map an arbitrary angle to its nearest q=6 clock state index (0..5)."""
     best_k = 0
@@ -335,7 +335,7 @@ def _angle_to_state(angle: float, allowed: np.ndarray) -> np.int8:
     return np.int8(best_k)
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _angles_to_states(theta: np.ndarray, allowed: np.ndarray) -> np.ndarray:
     """Map a 2-D angle lattice to integer q=6 clock states (0..5)."""
     L = theta.shape[0]
@@ -346,7 +346,7 @@ def _angles_to_states(theta: np.ndarray, allowed: np.ndarray) -> np.ndarray:
     return state
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _total_energy_int(state: np.ndarray, L: int, J: float) -> float:
     """Compute total lattice energy from integer clock6 states (0..5)."""
     energy = 0.0
@@ -360,7 +360,7 @@ def _total_energy_int(state: np.ndarray, L: int, J: float) -> float:
     return energy
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _metropolis_sweep_clock6_int(
     state: np.ndarray,
     L: int,

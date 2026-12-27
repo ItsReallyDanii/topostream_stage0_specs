@@ -18,9 +18,14 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 
-from topostream.extract.pairing import pair_vortices, minimum_image_distance
+from topostream.extract.pairing import (
+    minimum_image_distance,
+    pair_vortices,
+    wrap_periodic_coords,
+)
 from topostream.io.schema_validate import validate_token
 from tests.helpers import make_provenance, make_vortex_token
 
@@ -928,4 +933,94 @@ class TestSparsePeriodicPairing:
         assert len(got["unmatched_vortex_ids"]) == n
         assert len(got["unmatched_antivortex_ids"]) == n
         assert got["f_paired"] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Direct unit tests for wrap_periodic_coords
+# ---------------------------------------------------------------------------
+
+class TestWrapPeriodicCoords:
+    """Direct tests for wrap_periodic_coords covering 1D/2D shapes,
+    IEEE-754 negative-epsilon clamping, exact boundaries, and multi-period wraps.
+    """
+
+    def test_1d_array_preserves_shape_and_does_not_mutate_input(self):
+        L = 64.0
+        coords = np.array([-1e-17, 0.0, 0.5, 64.0, 64.5, -0.5], dtype=np.float64)
+        original = coords.copy()
+
+        wrapped = wrap_periodic_coords(coords, L)
+
+        assert wrapped.shape == coords.shape
+        assert np.array_equal(coords, original)
+        assert np.all(wrapped >= 0.0)
+        assert np.all(wrapped < L)
+        np.testing.assert_allclose(
+            wrapped,
+            np.array([0.0, 0.0, 0.5, 0.0, 0.5, 63.5], dtype=np.float64),
+            atol=1e-12,
+        )
+
+    def test_2d_array_preserves_shape_and_does_not_mutate_input(self):
+        L = 32.0
+        coords = np.array(
+            [
+                [-1e-17, 32.0],
+                [0.0, -0.25],
+                [31.75, 32.25],
+                [64.5, -64.5],
+            ],
+            dtype=np.float64,
+        )
+        original = coords.copy()
+
+        wrapped = wrap_periodic_coords(coords, L)
+
+        assert wrapped.shape == coords.shape
+        assert np.array_equal(coords, original)
+        assert np.all(wrapped >= 0.0)
+        assert np.all(wrapped < L)
+        np.testing.assert_allclose(
+            wrapped,
+            np.array(
+                [
+                    [0.0, 0.0],
+                    [0.0, 31.75],
+                    [31.75, 0.25],
+                    [0.5, 31.5],
+                ],
+                dtype=np.float64,
+            ),
+            atol=1e-12,
+        )
+
+    def test_negative_epsilon_clamps_to_zero(self):
+        """IEEE-754 np.mod(-1e-17, L) == L must be clamped to 0.0."""
+        for L in (8.0, 32.0, 64.0, 128.0):
+            assert np.mod(-1e-17, L) == L
+            wrapped = wrap_periodic_coords(np.array([-1e-17], dtype=np.float64), L)
+            assert wrapped[0] == 0.0
+            assert wrapped[0] < L
+
+    def test_exact_boundaries_zero_and_L(self):
+        L = 16.0
+        coords = np.array([0.0, -0.0, L, -L], dtype=np.float64)
+        wrapped = wrap_periodic_coords(coords, L)
+        np.testing.assert_array_equal(wrapped, np.zeros(4, dtype=np.float64))
+
+    def test_multi_period_wraps(self):
+        L = 16.0
+        coords = np.array(
+            [2.5 * L, -2.5 * L, 3.0 * L + 0.25, -3.0 * L - 0.25, 5.0 * L, -5.0 * L],
+            dtype=np.float64,
+        )
+        wrapped = wrap_periodic_coords(coords, L)
+        assert np.all(wrapped >= 0.0)
+        assert np.all(wrapped < L)
+        np.testing.assert_allclose(
+            wrapped,
+            np.array([8.0, 8.0, 0.25, 15.75, 0.0, 0.0], dtype=np.float64),
+            atol=1e-12,
+        )
+
 

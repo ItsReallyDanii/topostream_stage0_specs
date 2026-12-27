@@ -21,7 +21,6 @@ import math
 from pathlib import Path
 
 import jsonschema
-import numpy as np
 import pytest
 
 from topostream.extract.pairing import pair_vortices, _minimum_image_distance
@@ -108,7 +107,7 @@ class TestInjectedPairs:
         return vortices, antivortices, true_seps
 
     def test_all_pairs_recovered(self):
-        vortices, antivortices, true_seps = self._build_injected(self.L, self.N_PAIRS)
+        vortices, antivortices, _ = self._build_injected(self.L, self.N_PAIRS)
         result = pair_vortices(vortices, antivortices, self.L, provenance=_prov(L=self.L))
         assert len(result["pairs"]) == self.N_PAIRS, (
             f"Expected {self.N_PAIRS} pairs, got {len(result['pairs'])}"
@@ -313,7 +312,7 @@ class TestRmaxSensitivity:
     L = 32
 
     @staticmethod
-    def _build_mixed(L: int):
+    def _build_mixed():
         """Create a mix of close and far defects.
 
         Close pairs: separation ≈ 2.0 (within L/8=4)
@@ -339,7 +338,7 @@ class TestRmaxSensitivity:
         return vortices, antivortices
 
     def test_monotonicity(self):
-        vortices, antivortices = self._build_mixed(self.L)
+        vortices, antivortices = self._build_mixed()
         rmax_values = [self.L / 8, self.L / 4, self.L / 2]
         f_values = []
         for rm in rmax_values:
@@ -354,7 +353,7 @@ class TestRmaxSensitivity:
     def test_strict_increase_in_this_config(self):
         """With the mixed config, L/8 < L/4 < L/2 should give strictly
         increasing f_paired (since medium and far pairs get included)."""
-        vortices, antivortices = self._build_mixed(self.L)
+        vortices, antivortices = self._build_mixed()
         r8 = pair_vortices(vortices, antivortices, self.L, r_max=self.L / 8,
                            provenance=_prov(L=self.L))
         r4 = pair_vortices(vortices, antivortices, self.L, r_max=self.L / 4,

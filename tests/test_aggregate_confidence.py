@@ -17,20 +17,17 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import tempfile
 from pathlib import Path
 
 import jsonschema
 import numpy as np
-import pytest
 
 from topostream.aggregate.confidence import (
     compute_condition_aggregate,
     compute_per_vortex_confidence,
     minimum_image_distance,
     aggregate_results_dir,
-    DEFAULT_MATCH_TOLERANCE,
 )
 
 # ---------------------------------------------------------------------------

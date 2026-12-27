@@ -33,10 +33,8 @@ import numpy as np
 import pytest
 
 from topostream.simulate.xy_numba import run_xy
-from topostream.extract.vortices import extract_vortices, _wrap
+from topostream.extract.vortices import extract_vortices
 from topostream.extract.pairing import pair_vortices
-from topostream.metrics.helicity import compute_helicity
-from topostream.metrics.clock import compute_psi6, compute_angle_histogram
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -314,10 +312,6 @@ class TestSchemaConsistency:
     def test_provenance_fields_present(self):
         L = 16
         prov = _prov(L=L, T=1.0)
-        theta = np.zeros((L, L), dtype=np.float64)
-        theta[L // 2, L // 2] = np.pi  # force at least some structure
-        tokens = extract_vortices(theta, prov)
-        # Even for empty token list, provenance is tested on nonempty
         rng = np.random.default_rng(42)
         theta2 = rng.uniform(-np.pi, np.pi, size=(L, L))
         tokens2 = extract_vortices(theta2, prov)

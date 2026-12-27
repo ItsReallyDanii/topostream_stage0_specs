@@ -41,9 +41,6 @@ from topostream.metrics.clock import compute_psi6
 # Helpers
 # ---------------------------------------------------------------------------
 
-_ALLOWED_SET = set(float(a) for a in _ALLOWED_ANGLES)
-
-
 def _all_angles_valid(theta: np.ndarray, tol: float = 1e-10) -> bool:
     """Return True iff every site angle is within `tol` of one of the 6 allowed angles."""
     flat = theta.ravel()

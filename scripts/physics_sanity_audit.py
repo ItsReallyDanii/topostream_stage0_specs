@@ -77,8 +77,10 @@ def _estimate_acceptance_rate(
     else:
         return float("nan")
 
+    from topostream.simulate._mc_common import _make_rng_state
+
     # Build an RNG state matching what the sim uses internally
-    rng_state = np.array([np.uint64(seed if seed != 0 else 1)], dtype=np.uint64)
+    rng_state = _make_rng_state(seed)
 
     n_sites = L * L
     total_changed = 0

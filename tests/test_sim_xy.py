@@ -25,12 +25,14 @@ import numpy as np
 import pytest
 
 from tests.helpers import reference_bond_energy_per_spin
+from topostream.simulate._mc_common import (
+    _run_xy_sweeps,
+    _total_energy,
+)
 from topostream.simulate.xy_numba import (
     _STEP_SIZE,
     _make_rng_state,
     _metropolis_sweep,
-    _run_xy_sweeps,
-    _total_energy,
     init_config,
     metropolis_sweep,
     run_xy,

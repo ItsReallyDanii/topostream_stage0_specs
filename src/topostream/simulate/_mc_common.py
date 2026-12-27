@@ -35,10 +35,6 @@ logger = logging.getLogger(__name__)
 # Step size per SPEC_ALGORITHMS §3
 _STEP_SIZE: float = math.pi / 3.0
 
-# Empty float64 sentinel array passed to _metropolis_sweep_core when
-# project_clock=False so Numba compiles a uniform array(float64, 1d, C) signature.
-_EMPTY_ALLOWED: np.ndarray = np.empty(0, dtype=np.float64)
-
 # Discrete q=6 Clock model constants and precomputed 6x6 cosine lookup table
 # matching math.cos(CLOCK6_ALLOWED_ANGLES[a] - CLOCK6_ALLOWED_ANGLES[b]) bit-for-bit.
 _Q: int = 6
@@ -93,33 +89,8 @@ def _xorshift_int(state: np.ndarray, n: int) -> int:
     return int(v % np.uint64(n))
 
 
-@numba.njit
-def _project_clock6(theta_prop: float, allowed: np.ndarray) -> float:
-    """Project proposed angle to nearest q=6 clock state.
-
-    Uses normative wrap for angular distance (SPEC_FORMULAE §1 & SPEC_ALGORITHMS §4).
-
-    Parameters
-    ----------
-    theta_prop : proposed continuous angle (radians)
-    allowed    : array of 6 allowed angles in (−π, π]
-
-    Returns
-    -------
-    The nearest allowed angle.
-    """
-    best_ang = allowed[0]
-    best_dist = math.fabs(_wrap(theta_prop - allowed[0]))
-    for k in range(1, 6):
-        dist = math.fabs(_wrap(theta_prop - allowed[k]))
-        if dist < best_dist:
-            best_dist = dist
-            best_ang = allowed[k]
-    return best_ang
-
-
 # ===================================================================
-# Shared Numba-jitted Metropolis sweep core
+# Numba-jitted Metropolis sweep core (continuous XY)
 # ===================================================================
 
 
@@ -131,25 +102,17 @@ def _metropolis_sweep_core(
     J: float,
     rng_state: np.ndarray,
     step_size: float,
-    project_clock: bool,
-    allowed: np.ndarray,
 ) -> float:
-    """One full Metropolis sweep over all L² sites (random order).
-
-    Shared core for both continuous XY (``project_clock=False``) and
-    discrete q=6 Clock (``project_clock=True``) models.
+    """One full Metropolis sweep over all L² sites (random order) for continuous XY.
 
     Parameters
     ----------
-    theta         : (L, L) float64 — mutated in place.
-    L             : lattice side.
-    T             : temperature (> 0).
-    J             : coupling constant.
-    rng_state     : 1-element uint64 array used as xorshift64 state.
-    step_size     : max angular proposal (π/3 per spec).
-    project_clock : if True, project proposed angle via ``_project_clock6``.
-    allowed       : 1-D float64 array of 6 allowed clock angles (used when
-                    ``project_clock=True``).
+    theta     : (L, L) float64 — mutated in place.
+    L         : lattice side.
+    T         : temperature (> 0).
+    J         : coupling constant.
+    rng_state : 1-element uint64 array used as xorshift64 state.
+    step_size : max angular proposal (π/3 per spec).
 
     Returns
     -------
@@ -180,8 +143,6 @@ def _metropolis_sweep_core(
         r1 = _xorshift_uniform(rng_state)
         dtheta_prop = step_size * (2.0 * r1 - 1.0)
         theta_new = _wrap(theta_old + dtheta_prop)
-        if project_clock:
-            theta_new = _project_clock6(theta_new, allowed)
 
         # Energy change: dE = −J Σ_nn [cos(θ_new − θ_k) − cos(θ_old − θ_k)]
         dE = 0.0

@@ -24,7 +24,6 @@ import numba
 import numpy as np
 
 from topostream.simulate._mc_common import (
-    _EMPTY_ALLOWED,
     _STEP_SIZE,
     _make_rng_state,
     _metropolis_sweep_core,
@@ -66,9 +65,7 @@ def _metropolis_sweep(
     -------
     energy_per_spin : float — total energy / L² after the sweep.
     """
-    return _metropolis_sweep_core(
-        theta, L, T, J, rng_state, step_size, False, _EMPTY_ALLOWED
-    )
+    return _metropolis_sweep_core(theta, L, T, J, rng_state, step_size)
 
 
 # ===================================================================

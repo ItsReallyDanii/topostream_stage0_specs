@@ -19,6 +19,9 @@ each config contributes one sample of Σ_x cos(…) and Σ_x sin(…).
 
 from __future__ import annotations
 
+import math
+
+import numba
 import numpy as np
 
 # ---------------------------------------------------------------------------
@@ -81,20 +84,20 @@ def compute_helicity_ensemble(
     -------
     (Upsilon_mean, Upsilon_jackknife_err)
     """
-    if len(configs) == 0:
+    n = len(configs)
+    if n == 0:
         raise ValueError("Need at least one configuration.")
 
-    samples = np.array([_helicity_single(c, T, J) for c in configs])
+    samples = np.empty(n, dtype=np.float64)
+    for idx, c in enumerate(configs):
+        samples[idx] = _helicity_single(c, T, J)
     mean_val = float(np.mean(samples))
 
-    if len(configs) < 2:
+    if n < 2:
         return (mean_val, 0.0)
 
-    # Jackknife error
-    n = len(samples)
-    jk_estimates = np.empty(n)
-    for k in range(n):
-        jk_estimates[k] = np.mean(np.delete(samples, k))
+    # Jackknife error (O(n) leave-one-out means)
+    jk_estimates = (np.sum(samples) - samples) / (n - 1)
     jk_var = ((n - 1) / n) * np.sum((jk_estimates - np.mean(jk_estimates)) ** 2)
     jk_err = float(np.sqrt(jk_var))
 
@@ -102,8 +105,23 @@ def compute_helicity_ensemble(
 
 
 # ---------------------------------------------------------------------------
-# Internals — fully vectorised, no Python per-site loops
+# Internals — Numba-compiled per-site accumulation, no temporary (L, L) arrays
 # ---------------------------------------------------------------------------
+
+
+@numba.njit
+def _helicity_single_numba(theta: np.ndarray, T: float, J: float) -> float:
+    """Numba-compiled kernel for Υ on one configuration (SPEC_FORMULAE §4)."""
+    L = theta.shape[0]
+    sum_cos = 0.0
+    sum_sin = 0.0
+    for i in range(L):
+        for j in range(L):
+            j_next = j + 1 if j + 1 < L else 0
+            dtheta = theta[i, j] - theta[i, j_next]
+            sum_cos += math.cos(dtheta)
+            sum_sin += math.sin(dtheta)
+    return (J / (L * L)) * (sum_cos - (1.0 / T) * sum_sin * sum_sin)
 
 
 def _helicity_single(theta: np.ndarray, T: float, J: float) -> float:
@@ -113,18 +131,5 @@ def _helicity_single(theta: np.ndarray, T: float, J: float) -> float:
 
     Σ_x sums over all L² horizontal bonds (site (i,j) → (i, (j+1)%L)).
     """
-    L = theta.shape[0]
-
-    # Horizontal bond angle differences: Δθ_ij = θ[i, (j+1)%L] − θ[i, j]
-    # Vectorised via np.roll
-    dtheta_x = theta - np.roll(theta, -1, axis=1)  # θ[i,j] − θ[i,j+1]
-    # Note: cos is symmetric so cos(a-b) = cos(b-a); sign doesn't matter.
-    # But for sin we need sign consistent with the formula.
-    # Formula uses cos(θᵢ − θⱼ) and sin(θᵢ − θⱼ) where j is the
-    # neighbour in +x direction, so Δθ = θ[i,j] − θ[i, j+1].
-
-    sum_cos = float(np.sum(np.cos(dtheta_x)))
-    sum_sin = float(np.sum(np.sin(dtheta_x)))
-
-    upsilon = (J / (L * L)) * (sum_cos - (1.0 / T) * sum_sin * sum_sin)
-    return upsilon
+    theta_arr = np.asarray(theta, dtype=np.float64)
+    return float(_helicity_single_numba(theta_arr, float(T), float(J)))

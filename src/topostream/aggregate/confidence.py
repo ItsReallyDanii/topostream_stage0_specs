@@ -497,25 +497,3 @@ def _update_token_files(
         with dst_file.open("w") as f:
             for tok in tokens:
                 f.write(json.dumps(tok, default=json_default) + "\n")
-
-
-def _find_best_confidence(
-    x: float, y: float, charge: int,
-    consensus: list[dict], L: int,
-) -> float:
-    """Find the consensus cluster closest to (x, y) with matching charge.
-
-    Returns the cluster's confidence value, or 0.0 if no match found.
-    """
-    best_dist = float("inf")
-    best_conf = 0.0
-
-    for c in consensus:
-        if c["charge"] != charge:
-            continue
-        dist = minimum_image_distance(x, y, c["x"], c["y"], L)
-        if dist < best_dist:
-            best_dist = dist
-            best_conf = c["confidence"]
-
-    return best_conf

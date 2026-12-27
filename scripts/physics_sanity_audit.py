@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +28,6 @@ import numpy as np
 # ---------------------------------------------------------------------------
 from topostream.simulate.xy_numba import run_xy
 from topostream.simulate.clock6_numba import run_clock6
-from topostream.metrics.helicity import compute_helicity
 from topostream.metrics.clock import compute_psi6, compute_clock6_order
 from topostream.extract.vortices import extract_vortices
 
@@ -37,7 +35,6 @@ logging.basicConfig(
     level=logging.ERROR,  # suppress routine INFO/WARNING from simulators
     format="%(levelname)s %(name)s: %(message)s",
 )
-logger = logging.getLogger("physics_sanity_audit")
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -266,7 +263,6 @@ def _run_map_mode_diagnostics() -> None:
     levels and prints: baseline vortex count, recovered vortex count, and
     fraction of NaN plaquettes skipped by the extractor.
     """
-    import math as _math
     from topostream.simulate.xy_numba import init_config as _init_xy
     from topostream.simulate.clock6_numba import init_config_clock6 as _init_c6
     from topostream.map.forward_models import (
@@ -318,7 +314,7 @@ def _run_map_mode_diagnostics() -> None:
                                theta_hat[i, (j + 1) % _L],
                                theta_hat[(i + 1) % _L, (j + 1) % _L],
                                theta_hat[(i + 1) % _L, j]]
-                    if any(_math.isnan(c) for c in corners):
+                    if any(math.isnan(c) for c in corners):
                         nan_plaq += 1
 
             n_rec = len(extract_vortices(theta_hat, _prov(model)))

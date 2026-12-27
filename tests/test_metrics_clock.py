@@ -127,7 +127,7 @@ class TestAngleHistogram:
         """Six-state config should produce exactly 6 non-zero histogram bins
         (one per preferred angle at k·π/3)."""
         theta = _six_state_field(64, seed=42)
-        centers, counts = compute_angle_histogram(theta, n_bins=36)
+        _, counts = compute_angle_histogram(theta, n_bins=36)
         # Each clock angle k·π/3 hits exactly one bin.
         # With 36 bins of width 2π/36 = π/18, the 6 states at 0, π/3, 2π/3,
         # π, 4π/3, 5π/3 each fall into a unique bin.

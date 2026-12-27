@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -30,7 +29,6 @@ import pytest
 # Re-use the audit's diagnostic function with TINY parameters
 from topostream.simulate.xy_numba import run_xy
 from topostream.simulate.clock6_numba import run_clock6
-from topostream.metrics.helicity import compute_helicity
 from topostream.metrics.clock import compute_psi6
 from topostream.extract.vortices import extract_vortices
 

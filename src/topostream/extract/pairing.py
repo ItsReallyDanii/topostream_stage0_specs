@@ -77,7 +77,7 @@ def pair_vortices(
 
     # ----- trivial cases -----
     if n_v == 0 or n_a == 0:
-        return _empty_result(vortices, antivortices, r_max)
+        return _empty_result(vortices, antivortices)
 
     # ----- step 1: build cost matrix (SPEC_ALGORITHMS §2.1) -----
     cost = np.empty((n_v, n_a), dtype=np.float64)
@@ -199,7 +199,6 @@ def _make_pair_token(
 def _empty_result(
     vortices: list[dict],
     antivortices: list[dict],
-    r_max: float,
 ) -> dict:
     """Return value when one or both defect lists are empty."""
     return {

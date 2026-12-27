@@ -76,7 +76,6 @@ def run_benchmark() -> dict:
     from topostream.extract.pairing import pair_vortices
     from topostream.extract.vortices import extract_vortices
     from topostream.io.schema_validate import validate_token
-    from topostream.metrics.clock import compute_psi6
     from topostream.simulate.xy_numba import run_xy
 
     p = PARAMS
@@ -104,7 +103,7 @@ def run_benchmark() -> dict:
     all_tokens = vortex_tokens + pair_result["pairs"]
 
     # Schema-validate every token.
-    for i, tok in enumerate(all_tokens):
+    for tok in all_tokens:
         validate_token(tok)
 
     # Write artifacts.

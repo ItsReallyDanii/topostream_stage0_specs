@@ -165,7 +165,7 @@ class TestHelicityDeterminism:
 class TestHelicityEnsemble:
     def test_single_config_zero_err(self):
         theta = _uniform_field(16)
-        _mean_val, err = compute_helicity_ensemble([theta], T=1.0)
+        _, err = compute_helicity_ensemble([theta], T=1.0)
         assert err == pytest.approx(0.0)
 
     def test_multiple_configs_finite_err(self):

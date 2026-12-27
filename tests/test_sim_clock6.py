@@ -30,7 +30,11 @@ import pytest
 from topostream.metrics.clock import compute_psi6
 from topostream.simulate.clock6_numba import (
     _ALLOWED_ANGLES,
+    _STEP_SIZE,
+    _make_rng_state,
     _metropolis_sweep_clock6,
+    _metropolis_sweep_clock6_int,
+    _total_energy_int,
     init_config_clock6,
     metropolis_sweep_clock6,
     run_clock6,
@@ -39,8 +43,6 @@ from topostream.simulate.clock6_numba import (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-_ALLOWED_SET = {float(a) for a in _ALLOWED_ANGLES}
 
 
 def _all_angles_valid(theta: np.ndarray, tol: float = 1e-10) -> bool:
@@ -323,3 +325,102 @@ class TestNumbaJitClock6:
             "_metropolis_sweep_clock6 is not Numba-jitted! "
             "This violates agents/00_repo_rules.md §CPU."
         )
+
+    def test_int_helpers_are_jitted(self):
+        """Integer sweep kernel and total energy helper must be Numba CPUDispatchers."""
+        assert isinstance(
+            _metropolis_sweep_clock6_int, numba.core.registry.CPUDispatcher
+        )
+        assert isinstance(_total_energy_int, numba.core.registry.CPUDispatcher)
+
+
+# ---------------------------------------------------------------------------
+# 7. Incremental energy equivalence and integer kernel regression tests
+# ---------------------------------------------------------------------------
+
+
+def _full_lattice_energy_per_spin(theta: np.ndarray, J: float = 1.0) -> float:
+    """Reference full-lattice energy per spin using direct cosine evaluation."""
+    L = theta.shape[0]
+    e_horiz = np.cos(theta - np.roll(theta, -1, axis=1))
+    e_vert = np.cos(theta - np.roll(theta, -1, axis=0))
+    return float(-J * np.sum(e_horiz + e_vert) / (L * L))
+
+
+class TestIncrementalEnergyAndIntKernel:
+    """Verify incremental energy tracking and integer-state kernel equivalence."""
+
+    @pytest.mark.parametrize("L", [8, 16, 32])
+    @pytest.mark.parametrize("T", [0.3, 1.0, 2.5])
+    def test_incremental_energy_matches_full_scan(self, L: int, T: float):
+        """run_clock6 incremental energy matches full-lattice cosine scans."""
+        n_thin = 5
+        result = run_clock6(
+            L=L, T=T, J=1.0, N_equil=20, N_meas=50, N_thin=n_thin, seed=42
+        )
+        for cfg_idx, cfg in enumerate(result["configs"]):
+            sweep_idx = cfg_idx * n_thin
+            e_inc = result["energy_per_spin"][sweep_idx]
+            e_full = _full_lattice_energy_per_spin(cfg, J=1.0)
+            assert abs(e_inc - e_full) < 1e-12, (
+                f"L={L}, T={T}, sweep={sweep_idx}: incremental={e_inc:.15f} "
+                f"vs full={e_full:.15f}"
+            )
+
+    def test_incremental_energy_matches_total_energy_int_across_resync(self):
+        """Incremental energy stays aligned with _total_energy_int
+        across >1000 sweeps.
+        """
+        L = 8
+        T = 1.2
+        J = 1.0
+        n_thin = 100
+        result = run_clock6(
+            L=L, T=T, J=J, N_equil=10, N_meas=1100, N_thin=n_thin, seed=42
+        )
+        for cfg_idx, cfg in enumerate(result["configs"]):
+            sweep_idx = cfg_idx * n_thin
+            e_inc = result["energy_per_spin"][sweep_idx]
+            e_full = _full_lattice_energy_per_spin(cfg, J=J)
+            assert abs(e_inc - e_full) < 1e-12
+
+    def test_float_and_int_sweep_kernels_match(self):
+        """_metropolis_sweep_clock6 and _metropolis_sweep_clock6_int match
+        bit-for-bit.
+        """
+        L = 16
+        T = 1.0
+        J = 1.0
+        rng = np.random.default_rng(42)
+        state = rng.integers(0, 6, size=(L, L)).astype(np.int8)
+        theta = _ALLOWED_ANGLES[state].copy()
+
+        rng_state_f = _make_rng_state(42)
+        rng_state_i = _make_rng_state(42)
+        order = np.empty(L * L, dtype=np.int64)
+        energy = _total_energy_int(state, L, J)
+
+        for _ in range(10):
+            e_float = _metropolis_sweep_clock6(
+                theta, L, T, J, rng_state_f, _STEP_SIZE, _ALLOWED_ANGLES
+            )
+            energy = _metropolis_sweep_clock6_int(
+                state, L, T, J, rng_state_i, _STEP_SIZE, order, True, energy
+            )
+            np.testing.assert_array_equal(theta, _ALLOWED_ANGLES[state])
+            assert abs(e_float - energy / (L * L)) < 1e-13
+            assert rng_state_f[0] == rng_state_i[0]
+
+    def test_float_sweep_maps_arbitrary_input_angles(self):
+        """_metropolis_sweep_clock6 projects arbitrary unprojected angles to
+        valid states.
+        """
+        rng = np.random.default_rng(7)
+        theta = rng.uniform(-math.pi, math.pi, size=(12, 12)).astype(np.float64)
+        rng_state = _make_rng_state(7)
+        e_sweep = _metropolis_sweep_clock6(
+            theta, 12, 1.0, 1.0, rng_state, _STEP_SIZE, _ALLOWED_ANGLES
+        )
+        assert _all_angles_valid(theta)
+        e_full = _full_lattice_energy_per_spin(theta, J=1.0)
+        assert abs(e_sweep - e_full) < 1e-12

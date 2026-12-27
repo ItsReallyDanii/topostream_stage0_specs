@@ -24,12 +24,7 @@ Angle histogram (SPEC_FORMULAE §3):
 
 from __future__ import annotations
 
-import logging
-
 import numpy as np
-
-logger = logging.getLogger(__name__)
-
 
 # ---------------------------------------------------------------------------
 # Public API

@@ -327,10 +327,6 @@ class TestSchemaConsistency:
     def test_provenance_fields_present(self):
         L = 16
         prov = _prov(L=L, T=1.0)
-        theta = np.zeros((L, L), dtype=np.float64)
-        theta[L // 2, L // 2] = np.pi  # force at least some structure
-        extract_vortices(theta, prov)
-        # Even for empty token list, provenance is tested on nonempty
         rng = np.random.default_rng(42)
         theta2 = rng.uniform(-np.pi, np.pi, size=(L, L))
         tokens2 = extract_vortices(theta2, prov)

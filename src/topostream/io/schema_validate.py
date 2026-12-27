@@ -3,14 +3,17 @@ src/topostream/io/schema_validate.py
 ======================================
 JSON schema validation helper for topology event stream tokens.
 
-Loads the canonical schema once and exposes a simple validate_token()
-function.  Raises jsonschema.ValidationError on failure.
+Loads and compiles the canonical schema validator once per resolved schema
+path and exposes validate_token() and validate_tokens().  Raises
+jsonschema.ValidationError on failure.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 
@@ -20,15 +23,14 @@ _SCHEMA_PATH = (
     / "topology_event_stream.schema.json"
 )
 
-_SCHEMA: dict | None = None
 
-
-def _load_schema() -> dict:
-    global _SCHEMA
-    if _SCHEMA is None:
-        with _SCHEMA_PATH.open() as f:
-            _SCHEMA = json.load(f)
-    return _SCHEMA
+@functools.cache
+def _get_validator(schema_path: Path) -> Any:
+    with schema_path.open() as f:
+        schema = json.load(f)
+    validator_cls = jsonschema.validators.validator_for(schema)
+    validator_cls.check_schema(schema)
+    return validator_cls(schema)
 
 
 def validate_token(token: dict) -> None:
@@ -36,16 +38,14 @@ def validate_token(token: dict) -> None:
 
     Raises ``jsonschema.ValidationError`` if the token is invalid.
     """
-    schema = _load_schema()
-    jsonschema.validate(token, schema)
+    validator = _get_validator(Path(_SCHEMA_PATH).resolve())
+    validator.validate(token)
 
 
 def validate_tokens(tokens: list[dict]) -> list[str]:
     """Validate a list of tokens and return error messages (empty = all valid)."""
     errors: list[str] = []
-    schema = _load_schema()
-    validator_cls = jsonschema.validators.validator_for(schema)
-    validator = validator_cls(schema)
+    validator = _get_validator(Path(_SCHEMA_PATH).resolve())
     for i, tok in enumerate(tokens):
         err = next(validator.iter_errors(tok), None)
         if err is not None:

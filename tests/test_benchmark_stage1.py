@@ -42,7 +42,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BENCH_DIR = REPO_ROOT / "benchmarks" / "stage1_xy_single_sweep"
-FROZEN_DIR = BENCH_DIR / "frozen"  # committed, read by tests
 MANIFEST_PATH = BENCH_DIR / "manifest.json"
 SCHEMA_PATH = REPO_ROOT / "schemas" / "topology_event_stream.schema.json"
 

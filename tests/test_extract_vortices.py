@@ -579,6 +579,7 @@ class TestVectorizedParityAndPerformance:
         )
 
     def test_vectorized_speedup_L64(self):
+        import gc
         import time
 
         L = 64
@@ -590,16 +591,30 @@ class TestVectorizedParityAndPerformance:
         extract_vortices(theta, prov)
         _scalar_reference_extract_vortices(theta, prov)
 
+        # Isolate timing from gen2 GC pauses left over by earlier tests (e.g.
+        # Numba compilation in test_cli_reproduce.py), matching stdlib timeit.
         n_runs = 5
-        t0 = time.perf_counter()
-        for _ in range(n_runs):
-            ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
-        scalar_time = (time.perf_counter() - t0) / n_runs
+        gc.collect()
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            scalar_times = []
+            for _ in range(n_runs):
+                t0 = time.perf_counter()
+                ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
+                scalar_times.append(time.perf_counter() - t0)
 
-        t0 = time.perf_counter()
-        for _ in range(n_runs):
-            vec_tokens = extract_vortices(theta, prov)
-        vec_time = (time.perf_counter() - t0) / n_runs
+            vec_times = []
+            for _ in range(n_runs):
+                t0 = time.perf_counter()
+                vec_tokens = extract_vortices(theta, prov)
+                vec_times.append(time.perf_counter() - t0)
+        finally:
+            if gc_was_enabled:
+                gc.enable()
+
+        scalar_time = min(scalar_times)
+        vec_time = min(vec_times)
 
         assert vec_tokens == ref_tokens
         speedup = scalar_time / vec_time

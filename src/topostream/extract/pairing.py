@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix, eye, hstack
 from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 from scipy.spatial import cKDTree
 
@@ -32,6 +32,12 @@ _INF_COST = 1e9
 
 # Minimum dense matrix size (n_v * n_a) before using the sparse periodic solver.
 _SPARSE_PAIRING_MIN_ENTRIES = 50_000
+
+# Progressive sparse radius expansion parameters.
+_PROGRESSIVE_RADIUS_INIT_FACTOR = 5.0
+_PROGRESSIVE_RADIUS_GROWTH_FACTOR = 1.5
+_DUAL_RELAX_TOL = 1e-12
+_CERT_BOUND_TOL = 1e-9
 
 
 # ---------------------------------------------------------------------------
@@ -110,14 +116,15 @@ def pair_vortices(
     )
 
     # ----- steps 1–3: solve min-cost bipartite matching (SPEC_ALGORITHMS §2) -----
-    use_sparse = n_v * n_a >= _SPARSE_PAIRING_MIN_ENTRIES and 0.0 <= r_max < L / 2.0
+    use_sparse = n_v * n_a >= _SPARSE_PAIRING_MIN_ENTRIES and r_max >= 0.0
     if use_sparse:
         try:
             matched_edges = _pair_vortices_sparse(vx, vy, ax, ay, L, r_max)
         except ValueError:
             logger.debug(
-                "pair_vortices: sparse full matching infeasible; "
-                "falling back to dense solver."
+                "pair_vortices: sparse optimality not certified within L / 2.0 "
+                "for r_max=%.3f; falling back to dense solver.",
+                r_max,
             )
             matched_edges = _pair_vortices_dense(vx, vy, ax, ay, L, r_max)
     else:
@@ -284,44 +291,249 @@ def _pair_vortices_sparse(
     L: int,
     r_max: float,
 ) -> list[tuple[int, int, float]]:
-    """Solve periodic min-cost pairing via cKDTree radius queries and sparse matching.
+    """Solve exact periodic min-cost pairing via progressive sparse radius expansion.
 
-    Raises ValueError if no full matching of size ``min(len(vx), len(ax))``
-    exists within ``r_max`` so the caller can fall back to ``_pair_vortices_dense``.
+    Starts from a local radius scaled to the mean inter-defect spacing and
+    expands by ``1.5x`` up to ``min(r_max, L / 2.0)``.  After each sparse
+    full-matching solve at radius ``R < r_max``, an exact dual-potential
+    optimality certificate verifies that no omitted edge with distance ``> R``
+    can reduce total cost.
+
+    Partial matchings (e.g., isolated defects with no partner within ``r_max``)
+    are solved directly on the sparse graph at ``R == r_max`` using ``_INF_COST``
+    dummy edges without falling back to ``_pair_vortices_dense``.
+
+    Raises ValueError only if ``r_max > L / 2.0`` and expansion reaches
+    ``L / 2.0`` without certifying global optimality, signalling the caller to
+    fall back to ``_pair_vortices_dense``.
     """
     box = float(L)
+    r_max_f = float(r_max)
     vx_mod = wrap_periodic_coords(vx, box)
     vy_mod = wrap_periodic_coords(vy, box)
     ax_mod = wrap_periodic_coords(ax, box)
     ay_mod = wrap_periodic_coords(ay, box)
 
-    v_coords = np.column_stack((vx_mod, vy_mod))
-    a_coords = np.column_stack((ax_mod, ay_mod))
-
-    v_tree = cKDTree(v_coords, boxsize=box)
-    a_tree = cKDTree(a_coords, boxsize=box)
-    coo = v_tree.sparse_distance_matrix(
-        a_tree,
-        max_distance=r_max,
-        output_type="coo_matrix",
-    )
-
-    if coo.nnz == 0:
-        return []
-
     n_v = len(vx)
     n_a = len(ax)
-    if coo.nnz < min(n_v, n_a):
-        raise ValueError("no full matching exists")
+    if n_v == 0 or n_a == 0:
+        return []
 
-    # Shift weights by +1.0 so zero-distance (r == 0.0) edges stay strictly
-    # positive and are not dropped when constructing the CSR graph.
-    graph = csr_matrix(
-        (coo.data + 1.0, (coo.row, coo.col)),
-        shape=(n_v, n_a),
-    )
-    row_ind, col_ind = min_weight_full_bipartite_matching(graph)
+    # Orient so n_row <= n_col; symmetry of minimum-image distance preserves
+    # exact optimality while simplifying dual bounds and dummy augmentation.
+    swapped = n_v > n_a
+    if swapped:
+        row_coords = np.column_stack((ax_mod, ay_mod))
+        col_coords = np.column_stack((vx_mod, vy_mod))
+        n_row, n_col = n_a, n_v
+    else:
+        row_coords = np.column_stack((vx_mod, vy_mod))
+        col_coords = np.column_stack((ax_mod, ay_mod))
+        n_row, n_col = n_v, n_a
 
+    row_tree = cKDTree(row_coords, boxsize=box)
+    col_tree = cKDTree(col_coords, boxsize=box)
+
+    sparse_limit = min(r_max_f, box / 2.0)
+    r_init = _PROGRESSIVE_RADIUS_INIT_FACTOR * math.sqrt((box * box) / max(n_v, n_a, 1))
+    radius = min(r_init, sparse_limit)
+
+    while True:
+        at_rmax = radius >= r_max_f
+        at_sparse_limit = radius >= sparse_limit
+
+        coo = row_tree.sparse_distance_matrix(
+            col_tree,
+            max_distance=radius,
+            output_type="coo_matrix",
+        )
+
+        if coo.nnz == 0:
+            if at_rmax:
+                return []
+            if at_sparse_limit:
+                raise ValueError("sparse optimality not certified within L / 2.0")
+            radius = min(radius * _PROGRESSIVE_RADIUS_GROWTH_FACTOR, sparse_limit)
+            continue
+
+        # Shift weights by +1.0 in-place so zero-distance (r == 0.0) edges stay
+        # strictly positive and are not dropped when constructing the CSR graph.
+        coo.data += 1.0
+        graph = csr_matrix(
+            (coo.data, (coo.row, coo.col)),
+            shape=(n_row, n_col),
+        )
+        del coo
+
+        row_ind: np.ndarray | None = None
+        col_ind: np.ndarray | None = None
+        if graph.nnz >= n_row:
+            try:
+                row_ind, col_ind = min_weight_full_bipartite_matching(graph)
+            except ValueError:
+                row_ind = None
+
+        if row_ind is not None and col_ind is not None:
+            if at_rmax:
+                return _format_sparse_matches(
+                    row_ind,
+                    col_ind,
+                    vx_mod,
+                    vy_mod,
+                    ax_mod,
+                    ay_mod,
+                    L,
+                    swapped,
+                )
+            if _certify_sparse_optimality(graph, row_ind, col_ind, radius):
+                return _format_sparse_matches(
+                    row_ind,
+                    col_ind,
+                    vx_mod,
+                    vy_mod,
+                    ax_mod,
+                    ay_mod,
+                    L,
+                    swapped,
+                )
+        elif at_rmax:
+            # All edges within r_max are materialized; solve exact partial
+            # matching directly using sparse _INF_COST dummy edges.
+            p_row, p_col = _solve_sparse_partial_matching(graph, n_row)
+            real_mask = p_col < n_col
+            return _format_sparse_matches(
+                p_row[real_mask],
+                p_col[real_mask],
+                vx_mod,
+                vy_mod,
+                ax_mod,
+                ay_mod,
+                L,
+                swapped,
+            )
+
+        if at_sparse_limit:
+            raise ValueError("sparse optimality not certified within L / 2.0")
+
+        radius = min(radius * _PROGRESSIVE_RADIUS_GROWTH_FACTOR, sparse_limit)
+
+
+def _solve_sparse_partial_matching(
+    graph: csr_matrix,
+    n_row: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Solve partial min-cost matching on ``graph`` via sparse ``_INF_COST`` dummies.
+
+    Appends ``n_row`` slack columns where row ``i`` connects to dummy column
+    ``n_col + i`` with weight ``_INF_COST + 1.0`` (matching the ``+1.0`` shift
+    on real edges).  Every row is guaranteed a feasible assignment, so
+    ``min_weight_full_bipartite_matching`` always succeeds and matches the
+    exact dense ``_INF_COST``-masked objective.
+    """
+    dummy = eye(n_row, format="csr", dtype=np.float64) * (_INF_COST + 1.0)
+    augmented = hstack([graph, dummy], format="csr")
+    return min_weight_full_bipartite_matching(augmented)
+
+
+def _certify_sparse_optimality(
+    graph: csr_matrix,
+    row_ind: np.ndarray,
+    col_ind: np.ndarray,
+    radius: float,
+) -> bool:
+    """Certify global optimality of a sparse full matching via dual potentials.
+
+    Given an optimal matching ``(row_ind, col_ind)`` on the ``(n_row, n_col)``
+    CSR graph (with ``n_row <= n_col`` and edge weights ``d_ij + 1.0`` for all
+    pairs with ``d_ij <= radius``), computes shortest-path column potentials
+    ``v = p`` on the residual graph from a zero-weight super-source and sets
+    ``u_i = d_{i, pi(i)} - v_{pi(i)}``.
+
+    By LP duality, if ``u_i + v_j <= d_ij`` on all present edges, ``v_j = 0``
+    on all unmatched columns, and ``max(u) + max(v) <= radius``, then
+    ``u_i + v_j <= radius < d_ij`` for every omitted edge, certifying that the
+    matching is globally optimal for any ``r_max >= radius``.
+    """
+    n_row, n_col = graph.shape
+    pi = np.empty(n_row, dtype=np.intp)
+    pi[row_ind] = col_ind
+
+    inv_pi = np.full(n_col, -1, dtype=np.intp)
+    inv_pi[col_ind] = row_ind
+
+    matched_w = np.asarray(graph[row_ind, col_ind], dtype=np.float64).ravel()
+    md_plus_1 = np.empty(n_row, dtype=np.float64)
+    md_plus_1[row_ind] = matched_w
+
+    indptr = graph.indptr
+    indices = graph.indices
+    data = graph.data
+    row_lengths = np.diff(indptr)
+
+    p = np.zeros(n_col, dtype=np.float64)
+    frontier_rows = np.arange(n_row, dtype=np.intp)
+    converged = False
+
+    for iters in range(1, n_col + 1):
+        if frontier_rows.size == 0:
+            converged = True
+            break
+
+        if iters == 1:
+            cand = data - np.repeat(md_plus_1, row_lengths)
+            dst_e = indices
+        else:
+            starts = indptr[frontier_rows]
+            lengths = row_lengths[frontier_rows]
+            total = int(lengths.sum())
+            if total == 0:
+                converged = True
+                break
+            cum = np.cumsum(lengths)
+            edge_idx = np.repeat(starts, lengths) + (
+                np.arange(total, dtype=np.intp) - np.repeat(cum - lengths, lengths)
+            )
+            cand = (
+                np.repeat(p[pi[frontier_rows]] - md_plus_1[frontier_rows], lengths)
+                + data[edge_idx]
+            )
+            dst_e = indices[edge_idx]
+
+        imp = cand < p[dst_e] - _DUAL_RELAX_TOL
+        if not np.any(imp):
+            converged = True
+            break
+
+        imp_dst = dst_e[imp]
+        np.minimum.at(p, imp_dst, cand[imp])
+        changed_cols = np.unique(imp_dst)
+        next_rows = inv_pi[changed_cols]
+        frontier_rows = next_rows[next_rows >= 0]
+
+    if not converged:
+        return False
+
+    if n_row < n_col and np.any(p[inv_pi < 0] < -_DUAL_RELAX_TOL):
+        return False
+
+    u = (md_plus_1 - 1.0) - p[pi]
+    bound = float(np.max(u) + np.max(p))
+    return bound <= radius - _CERT_BOUND_TOL
+
+
+def _format_sparse_matches(
+    row_ind: np.ndarray,
+    col_ind: np.ndarray,
+    vx_mod: np.ndarray,
+    vy_mod: np.ndarray,
+    ax_mod: np.ndarray,
+    ay_mod: np.ndarray,
+    L: int,
+    swapped: bool,
+) -> list[tuple[int, int, float]]:
+    """Convert matched sparse indices back to ``(vortex_idx, antivortex_idx, r)``."""
+    v_indices = col_ind if swapped else row_ind
+    a_indices = row_ind if swapped else col_ind
     return [
         (
             int(i),
@@ -334,7 +546,7 @@ def _pair_vortices_sparse(
                 L,
             ),
         )
-        for i, j in zip(row_ind, col_ind, strict=True)
+        for i, j in zip(v_indices, a_indices, strict=True)
     ]
 
 

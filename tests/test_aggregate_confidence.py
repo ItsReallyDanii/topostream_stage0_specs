@@ -1330,10 +1330,12 @@ class TestSinglePassCachingAndFastValidation:
     def test_aggregate_results_dir_single_pass_json_loads_and_sha256_parity(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     ):
-        """aggregate_results_dir parses each input line once and matches baseline SHA-256."""
+        """aggregate_results_dir parses only vortex lines, preserves token SHA-256, and writes compact aggregate JSON."""
         import hashlib
         import topostream.aggregate.confidence as conf_mod
         from topostream.io.json_utils import json_default
+
+        assert conf_mod._AGGREGATE_JSON_ENCODER.indent is None
 
         L = 16
         conditions = [("XY", L, 0.8), ("clock6", L, 1.0)]
@@ -1345,6 +1347,7 @@ class TestSinglePassCachingAndFastValidation:
         baseline_dir.mkdir()
 
         total_input_lines = 0
+        total_vortex_lines = 0
         seed_tokens_by_cond: dict[tuple[str, int, float], dict[int, list[dict]]] = {}
 
         for model, size, temp in conditions:
@@ -1367,15 +1370,15 @@ class TestSinglePassCachingAndFastValidation:
                     },
                 }
                 toks = [v1, v2, pair_tok] if seed != 45 else [v1, pair_tok]
-                seed_tokens_by_cond[cond_key][seed] = [
-                    t for t in toks if t["token_type"] == "vortex"
-                ]
+                vortex_toks = [t for t in toks if t["token_type"] == "vortex"]
+                seed_tokens_by_cond[cond_key][seed] = vortex_toks
 
                 fname = f"tokens_{model}_{size}x{size}_T{temp:.4f}_seed{seed:04d}.jsonl"
                 raw_content = "".join(json.dumps(t) + "\n" for t in toks)
                 (cached_dir / fname).write_text(raw_content)
                 (baseline_dir / fname).write_text(raw_content)
                 total_input_lines += len(toks)
+                total_vortex_lines += len(vortex_toks)
 
         # Count json.loads calls during aggregate_results_dir.
         real_loads = json.loads
@@ -1390,10 +1393,11 @@ class TestSinglePassCachingAndFastValidation:
         results = aggregate_results_dir(cached_dir)
         monkeypatch.undo()
 
-        assert loads_count == total_input_lines
+        assert total_vortex_lines < total_input_lines
+        assert loads_count == total_vortex_lines
 
-        # Generate baseline artifacts using unbuffered json.dump and disk-fallback
-        # _update_token_files(parsed_tokens_by_file=None) for SHA-256 comparison.
+        # Generate baseline artifacts using unbuffered json.dump(indent=2) and disk-fallback
+        # _update_token_files(parsed_tokens_by_file=None) for comparison.
         for cond_key, seeds_dict in sorted(seed_tokens_by_cond.items()):
             model, size, temp = cond_key
             summary = compute_condition_aggregate(
@@ -1405,11 +1409,14 @@ class TestSinglePassCachingAndFastValidation:
 
             conf_mod._update_token_files(baseline_dir, cond_key, summary, seeds_dict)
 
-            # Verify aggregate_*.json byte parity.
+            # Verify aggregate_*.json parsed JSON equality and compact encoding.
             cached_agg = cached_dir / baseline_agg.name
-            assert hashlib.sha256(cached_agg.read_bytes()).hexdigest() == hashlib.sha256(
-                baseline_agg.read_bytes()
-            ).hexdigest()
+            cached_agg_text = cached_agg.read_text()
+            baseline_agg_text = baseline_agg.read_text()
+            assert json.loads(cached_agg_text) == json.loads(baseline_agg_text)
+            assert cached_agg_text == json.dumps(summary, default=json_default)
+            assert "\n" not in cached_agg_text
+            assert len(cached_agg_text) < len(baseline_agg_text)
 
             # Verify every tokens_aggregated_*.jsonl byte parity and exact json.dumps lines.
             for seed in seeds:
@@ -1509,5 +1516,231 @@ class TestSinglePassCachingAndFastValidation:
         # 4. Unknown non-traversal model names raise the unsupported model ValueError.
         with pytest.raises(ValueError, match="Unsupported provenance.model"):
             _validate_model_name("unknown_model")
+
+    def test_unicode_escaped_token_type_is_parsed_and_non_vortex_preserved(
+        self, tmp_path: Path,
+    ):
+        """Unicode-escaped vortex token_type is parsed; Unicode-escaped non-vortex passes through verbatim."""
+        L, T, model = 16, 1.0, "XY"
+        v42 = make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=L, T=T)
+        v43 = make_vortex_token(5.5, 5.5, +1, seed=43, model=model, L=L, T=T)
+        v42_escaped = json.dumps(v42).replace('"vortex"', '"\\u0076ortex"')
+        assert '"vortex"' not in v42_escaped
+        assert "\\u" in v42_escaped
+
+        non_vortex_escaped = (
+            '{"schema_version": "1.1.0", "token_type": "\\u0070air", "note":   "keep\\u0020raw"}'
+        )
+
+        (tmp_path / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl").write_text(
+            v42_escaped + "\n" + non_vortex_escaped + "\n"
+        )
+        (tmp_path / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed0043.jsonl").write_text(
+            json.dumps(v43) + "\n"
+        )
+
+        results = aggregate_results_dir(tmp_path)
+        assert (model, L, T) in results
+        summary = results[(model, L, T)]
+        assert summary["N_seeds"] == 2
+        assert summary["n_consensus_clusters"] == 1
+        assert summary["consensus_vortices"][0]["confidence"] == 1.0
+
+        out_lines = (
+            tmp_path / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl"
+        ).read_text().splitlines()
+        assert len(out_lines) == 2
+        assert json.loads(out_lines[0])["token_type"] == "vortex"
+        assert json.loads(out_lines[0])["vortex"]["confidence"] == 1.0
+        # Non-vortex line with \u escape must be passed through byte-identically.
+        assert out_lines[1] == non_vortex_escaped
+
+    def test_non_vortex_with_vortex_substring_passes_through_without_reencode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Non-vortex lines containing 'vortex' in other fields are preserved raw without re-encoding."""
+        import topostream.aggregate.confidence as conf_mod
+
+        L, T, model = 16, 1.0, "XY"
+        v42 = make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=L, T=T)
+        # Pair token with "vortex_id" (no quoted "vortex" substring) -> skips json.loads.
+        pair_with_vortex_id = (
+            '{"schema_version": "1.1.0", "token_type": "pair", '
+            '"pair": {"vortex_id": "v_p_r005_c005",   "separation_r": 2.0}}'
+        )
+        # Non-vortex token with literal quoted "vortex" in another field -> parsed to check
+        # token_type, then stored as raw stripped line and emitted verbatim.
+        non_vortex_literal_vortex = (
+            '{"schema_version": "1.1.0", "token_type":   "sweep_delta", '
+            '"note": "vortex",   "delta": 0}'
+        )
+
+        (tmp_path / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl").write_text(
+            json.dumps(v42) + "\n" + pair_with_vortex_id + "\n" + non_vortex_literal_vortex + "\n"
+        )
+
+        real_loads = json.loads
+        loads_count = 0
+
+        def counting_loads(*args, **kwargs):
+            nonlocal loads_count
+            loads_count += 1
+            return real_loads(*args, **kwargs)
+
+        real_encode = conf_mod._TOKEN_JSON_ENCODER.encode
+        encode_count = 0
+
+        class CountingEncoder:
+            def encode(self, obj):
+                nonlocal encode_count
+                encode_count += 1
+                return real_encode(obj)
+
+        monkeypatch.setattr(conf_mod.json, "loads", counting_loads)
+        monkeypatch.setattr(conf_mod, "_TOKEN_JSON_ENCODER", CountingEncoder())
+        aggregate_results_dir(tmp_path)
+        monkeypatch.undo()
+
+        # json.loads runs for v42 and non_vortex_literal_vortex, but NOT pair_with_vortex_id.
+        assert loads_count == 2
+        # _TOKEN_JSON_ENCODER.encode runs only for the 1 vortex dict, not the 2 raw non-vortex strings.
+        assert encode_count == 1
+
+        out_lines = (
+            tmp_path / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl"
+        ).read_text().splitlines()
+        assert len(out_lines) == 3
+        assert out_lines[1] == pair_with_vortex_id
+        assert out_lines[2] == non_vortex_literal_vortex
+
+    @pytest.mark.parametrize(
+        "first_overrides,bad_overrides,match",
+        [
+            ({"L": 1, "T": 1.0, "seed": 42}, {"L": True, "T": 1.0, "seed": 42}, "Invalid provenance.L"),
+            ({"L": 16, "T": 1, "seed": 42}, {"L": 16, "T": True, "seed": 42}, "Invalid provenance.T"),
+            ({"L": 16, "T": 1.0, "seed": 1}, {"L": 16, "T": 1.0, "seed": True}, "Invalid provenance.seed"),
+            ({"L": 16, "T": 1.0, "seed": 0}, {"L": 16, "T": 1.0, "seed": False}, "Invalid provenance.seed"),
+        ],
+    )
+    def test_provenance_cache_distinguishes_bool_from_int(
+        self, tmp_path: Path, first_overrides: dict, bad_overrides: dict, match: str,
+    ):
+        """Boolean provenance values must never hit integer cache entries and must raise ValueError."""
+        tok_ok = make_vortex_token(1.5, 1.5, +1, seed=42, model="XY", L=16, T=1.0)
+        tok_ok["provenance"].update(first_overrides)
+        tok_bad = make_vortex_token(2.5, 2.5, -1, seed=42, model="XY", L=16, T=1.0)
+        tok_bad["provenance"].update(bad_overrides)
+
+        (tmp_path / "tokens_XY_16x16_T1.0000_seed0042.jsonl").write_text(
+            json.dumps(tok_ok) + "\n" + json.dumps(tok_bad) + "\n"
+        )
+
+        with pytest.raises(ValueError, match=match):
+            aggregate_results_dir(tmp_path)
+
+    def test_provenance_cache_validates_once_per_unique_tuple_per_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Repeated identical provenance blocks within a file invoke validators only once."""
+        import topostream.aggregate.confidence as conf_mod
+
+        L, T, model, seed = 16, 1.0, "XY", 42
+        toks = [
+            make_vortex_token(float(i) + 0.5, 5.5, +1, seed=seed, model=model, L=L, T=T)
+            for i in range(5)
+        ]
+        (tmp_path / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl").write_text(
+            "".join(json.dumps(t) + "\n" for t in toks)
+        )
+
+        real_val_model = conf_mod._validate_model_name
+        real_val_params = conf_mod._validate_condition_params
+        model_calls = 0
+        param_calls = 0
+
+        def counting_val_model(*args, **kwargs):
+            nonlocal model_calls
+            model_calls += 1
+            return real_val_model(*args, **kwargs)
+
+        def counting_val_params(*args, **kwargs):
+            nonlocal param_calls
+            param_calls += 1
+            return real_val_params(*args, **kwargs)
+
+        monkeypatch.setattr(conf_mod, "_validate_model_name", counting_val_model)
+        monkeypatch.setattr(conf_mod, "_validate_condition_params", counting_val_params)
+        aggregate_results_dir(tmp_path)
+        monkeypatch.undo()
+
+        # 1 call during file ingestion + 1 call inside _update_token_files (for cond_key).
+        assert model_calls == 2
+        # 1 call during file ingestion + 2 calls inside _update_token_files (cond_key + seed).
+        assert param_calls == 3
+
+    @pytest.mark.parametrize(
+        "field,bad_value,match",
+        [
+            ("model", ["XY"], "Invalid provenance.model"),
+            ("L", [16], "Invalid provenance.L"),
+            ("T", {"value": 1.0}, "Invalid provenance.T"),
+            ("seed", [42], "Invalid provenance.seed"),
+        ],
+    )
+    def test_unhashable_provenance_fields_raise_value_error(
+        self, tmp_path: Path, field: str, bad_value, match: str,
+    ):
+        """Unhashable provenance fields must not raise TypeError and must raise ValueError."""
+        tok = make_vortex_token(5.5, 5.5, +1, seed=42, model="XY", L=16, T=1.0)
+        tok["provenance"][field] = bad_value
+        (tmp_path / "tokens_XY_16x16_T1.0000_seed0042.jsonl").write_text(
+            json.dumps(tok) + "\n"
+        )
+
+        with pytest.raises(ValueError, match=match):
+            aggregate_results_dir(tmp_path)
+
+    def test_update_token_files_handles_mixed_dict_and_str_cache_entries(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ):
+        """_update_token_files emits str cache entries directly and encodes dict entries."""
+        import topostream.aggregate.confidence as conf_mod
+        from topostream.aggregate.confidence import _update_token_files
+
+        L, T, model = 16, 0.9, "XY"
+        tok42 = make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=L, T=T)
+        raw_pair = '{"schema_version": "1.1.0", "token_type": "pair", "raw":   true}'
+        dict_pair = {"schema_version": "1.1.0", "token_type": "pair", "from_dict": True}
+        seeds_dict = {42: [tok42]}
+        _write_seed_files(tmp_path, seeds_dict, model=model, L=L, T=T)
+        summary = compute_condition_aggregate(seeds_dict, model=model, L=L, T=T)
+
+        f42 = (tmp_path / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl").resolve()
+        cache: dict[Path, list[dict | str]] = {
+            f42: [json.loads(json.dumps(tok42)), raw_pair, dict_pair]
+        }
+
+        real_encode = conf_mod._TOKEN_JSON_ENCODER.encode
+        encoded_objs: list[dict] = []
+
+        class CountingEncoder:
+            def encode(self, obj):
+                encoded_objs.append(obj)
+                return real_encode(obj)
+
+        monkeypatch.setattr(conf_mod, "_TOKEN_JSON_ENCODER", CountingEncoder())
+        _update_token_files(
+            tmp_path, (model, L, T), summary, seeds_dict, parsed_tokens_by_file=cache,
+        )
+        monkeypatch.undo()
+
+        # Only the 2 dict entries (tok42 and dict_pair) are encoded; raw_pair is emitted directly.
+        assert len(encoded_objs) == 2
+        out = tmp_path / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl"
+        out_lines = out.read_text().splitlines()
+        assert len(out_lines) == 3
+        assert json.loads(out_lines[0])["vortex"]["confidence"] == 1.0
+        assert out_lines[1] == raw_pair
+        assert json.loads(out_lines[2]) == dict_pair
 
 

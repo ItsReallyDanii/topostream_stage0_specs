@@ -42,7 +42,8 @@ _EPS: float = 1e-12
 ALLOWED_MODELS: frozenset[str] = frozenset({"XY", "clock6", "map_mode"})
 
 # Reusable JSON encoders to avoid per-call encoder construction and unbuffered writes.
-_AGGREGATE_JSON_ENCODER = json.JSONEncoder(indent=2, default=json_default)
+# Omit indent on _AGGREGATE_JSON_ENCODER so CPython uses its C _json.make_encoder fast path.
+_AGGREGATE_JSON_ENCODER = json.JSONEncoder(default=json_default)
 _TOKEN_JSON_ENCODER = json.JSONEncoder(default=json_default)
 
 
@@ -128,34 +129,61 @@ def aggregate_results_dir(
         logger.warning("No token files found in %s", results_dir)
         return {}
 
-    # Collect vortex tokens grouped by condition key and cache all parsed tokens
-    # per resolved file path so _update_token_files does not re-read/re-parse them.
+    # Collect vortex tokens grouped by condition key and cache tokens per resolved
+    # file path (parsed dicts for vortex tokens, raw stripped strings for unmodified
+    # non-vortex tokens) so _update_token_files avoids re-reading and re-encoding.
     condition_seeds: dict[tuple[str, int, float], dict[int, list[dict]]] = defaultdict(
         lambda: defaultdict(list)
     )
-    parsed_tokens_by_file: dict[Path, list[dict]] = {}
+    parsed_tokens_by_file: dict[Path, list[dict | str]] = {}
 
     for tf in token_files:
-        file_tokens: list[dict] = []
+        file_tokens: list[dict | str] = []
+        validated_prov: dict[tuple[Any, ...], list[dict]] = {}
         with tf.open() as f:
             for line in f:
                 line = line.strip()
                 if not line:
                     continue
-                tok = json.loads(line)
-                file_tokens.append(tok)
-                if tok.get("token_type") != "vortex":
+                if '"vortex"' not in line and "\\u" not in line:
+                    file_tokens.append(line)
                     continue
+                tok = json.loads(line)
+                if tok.get("token_type") != "vortex":
+                    file_tokens.append(line)
+                    continue
+                file_tokens.append(tok)
                 prov = tok.get("provenance")
                 if not isinstance(prov, dict):
                     raise ValueError("Token missing valid 'provenance' object")
-                model = _validate_model_name(prov.get("model"))
-                L, T = _validate_condition_params(
-                    prov.get("L"), prov.get("T"), prov.get("seed"),
+                raw_model = prov.get("model")
+                raw_L = prov.get("L")
+                raw_T = prov.get("T")
+                raw_seed = prov.get("seed")
+                prov_cache_key: tuple[Any, ...] | None = (
+                    type(raw_model),
+                    raw_model,
+                    type(raw_L),
+                    raw_L,
+                    type(raw_T),
+                    raw_T,
+                    type(raw_seed),
+                    raw_seed,
                 )
-                key = (model, L, T)
-                seed = prov["seed"]
-                condition_seeds[key][seed].append(tok)
+                try:
+                    target_list = validated_prov.get(prov_cache_key)
+                except TypeError:
+                    target_list = None
+                    prov_cache_key = None
+                if target_list is None:
+                    model = _validate_model_name(raw_model)
+                    L, T = _validate_condition_params(raw_L, raw_T, raw_seed)
+                    key = (model, L, T)
+                    seed = prov["seed"]
+                    target_list = condition_seeds[key][seed]
+                    if prov_cache_key is not None and raw_seed is not None:
+                        validated_prov[prov_cache_key] = target_list
+                target_list.append(tok)
         parsed_tokens_by_file[tf.resolve()] = file_tokens
 
     results: dict[tuple[str, int, float], dict] = {}
@@ -427,7 +455,7 @@ def _update_token_files(
     cond_key: tuple[str, int, float],
     summary: dict,
     seeds_dict: dict[int, list[dict]],
-    parsed_tokens_by_file: dict[Path, list[dict]] | None = None,
+    parsed_tokens_by_file: dict[Path, list[dict | str]] | None = None,
 ) -> None:
     """Write aggregated token files with updated vortex.confidence values.
 
@@ -466,9 +494,9 @@ def _update_token_files(
         )
         vortices_by_charge: dict[int, list[tuple[dict, float, float]]] = defaultdict(list)
         if cached_tokens is not None:
-            tokens = cached_tokens
+            tokens: list[dict | str] = cached_tokens
             for tok in tokens:
-                if tok.get("token_type") == "vortex":
+                if isinstance(tok, dict) and tok.get("token_type") == "vortex":
                     v = tok["vortex"]
                     vortices_by_charge[v["charge"]].append((tok, v["x"], v["y"]))
         else:
@@ -478,11 +506,16 @@ def _update_token_files(
                     line = line.strip()
                     if not line:
                         continue
+                    if '"vortex"' not in line and "\\u" not in line:
+                        tokens.append(line)
+                        continue
                     tok = json.loads(line)
-                    tokens.append(tok)
                     if tok.get("token_type") == "vortex":
+                        tokens.append(tok)
                         v = tok["vortex"]
                         vortices_by_charge[v["charge"]].append((tok, v["x"], v["y"]))
+                    else:
+                        tokens.append(line)
 
         for charge, items in vortices_by_charge.items():
             entry = centroid_index.get(charge)
@@ -524,6 +557,10 @@ def _update_token_files(
                 else:
                     tok["vortex"]["confidence"] = charge_clusters[int(idxs[m, 0])]["confidence"]
 
-        payload = "\n".join(map(encode_token, tokens)) + "\n" if tokens else ""
+        payload = (
+            "\n".join([tok if isinstance(tok, str) else encode_token(tok) for tok in tokens]) + "\n"
+            if tokens
+            else ""
+        )
         with dst_file.open("w") as f:
             f.write(payload)

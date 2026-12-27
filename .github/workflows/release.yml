@@ -70,7 +70,7 @@ jobs:
           ls -lh dist/
 
       - name: Smoke-test built wheel in clean virtual environment
-        run: ./scripts/smoke_test_wheel.sh --message "Release wheel smoke test passed."
+        run: ./scripts/smoke_test_wheel.sh "Release wheel"
 
       - name: Generate SHA-256 checksums
         run: |

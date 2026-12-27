@@ -1,74 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-WHEEL_PATTERN="dist/topostream-*.whl"
-SUCCESS_MESSAGE="Wheel smoke test passed."
-POSITIONAL_COUNT=0
+if [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [LABEL]" >&2
+  exit 2
+fi
 
-usage() {
-  cat <<'EOF'
-Usage: scripts/smoke_test_wheel.sh [OPTIONS] [WHEEL_PATH_OR_GLOB] [SUCCESS_MESSAGE]
+LABEL="${1:-Wheel}"
 
-Install a built topostream wheel into a clean temporary virtual environment and
-verify the bundled schema validator from outside the repo.
+shopt -s nullglob
+wheels=(dist/topostream-*.whl)
+shopt -u nullglob
 
-Options:
-  --wheel PATH_OR_GLOB   Wheel file path or glob pattern (default: dist/topostream-*.whl)
-  --message MESSAGE      Success message to print on pass (default: "Wheel smoke test passed.")
-  -h, --help             Show this help message
-EOF
-}
+if [[ ${#wheels[@]} -eq 0 ]]; then
+  echo "Error: no wheel matching dist/topostream-*.whl found." >&2
+  exit 1
+fi
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --wheel)
-      WHEEL_PATTERN="${2:?--wheel requires a value}"
-      shift 2
-      ;;
-    --message)
-      SUCCESS_MESSAGE="${2:?--message requires a value}"
-      shift 2
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --)
-      shift
-      while [[ $# -gt 0 ]]; do
-        POSITIONAL_COUNT=$((POSITIONAL_COUNT + 1))
-        if [[ "${POSITIONAL_COUNT}" -eq 1 ]]; then
-          WHEEL_PATTERN="$1"
-        elif [[ "${POSITIONAL_COUNT}" -eq 2 ]]; then
-          SUCCESS_MESSAGE="$1"
-        else
-          echo "Error: unexpected positional argument: $1" >&2
-          usage >&2
-          exit 2
-        fi
-        shift
-      done
-      ;;
-    -*)
-      echo "Error: unknown argument: $1" >&2
-      usage >&2
-      exit 2
-      ;;
-    *)
-      POSITIONAL_COUNT=$((POSITIONAL_COUNT + 1))
-      if [[ "${POSITIONAL_COUNT}" -eq 1 ]]; then
-        WHEEL_PATTERN="$1"
-      elif [[ "${POSITIONAL_COUNT}" -eq 2 ]]; then
-        SUCCESS_MESSAGE="$1"
-      else
-        echo "Error: unexpected positional argument: $1" >&2
-        usage >&2
-        exit 2
-      fi
-      shift
-      ;;
-  esac
-done
+if [[ ${#wheels[@]} -gt 1 ]]; then
+  echo "Error: expected exactly one wheel matching dist/topostream-*.whl, found ${#wheels[@]}: ${wheels[*]}" >&2
+  exit 1
+fi
+
+WHEEL_PATH="$(cd "$(dirname "${wheels[0]}")" && pwd)/$(basename "${wheels[0]}")"
 
 PYTHON_BIN="${PYTHON:-}"
 if [[ -z "${PYTHON_BIN}" ]]; then
@@ -82,48 +36,21 @@ if [[ -z "${PYTHON_BIN}" ]]; then
   fi
 fi
 
-WHEEL_ABS_PATH="$("${PYTHON_BIN}" - "${WHEEL_PATTERN}" <<'PY'
-import glob
-import sys
-from pathlib import Path
-
-pattern = sys.argv[1]
-candidate = Path(pattern)
-if candidate.is_file():
-    matches = [candidate.resolve()]
-else:
-    matches = sorted(
-        Path(match).resolve() for match in glob.glob(pattern) if Path(match).is_file()
-    )
-
-if not matches:
-    print(f"Error: no wheel matched '{pattern}'.", file=sys.stderr)
-    sys.exit(1)
-if len(matches) > 1:
-    joined = ", ".join(str(m) for m in matches)
-    print(
-        f"Error: expected exactly one wheel matching '{pattern}', found {len(matches)}: {joined}",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-print(matches[0])
-PY
-)"
-
 SMOKE_DIR="$(mktemp -d)"
 trap 'rm -rf "${SMOKE_DIR}"' EXIT
 
 "${PYTHON_BIN}" -m venv "${SMOKE_DIR}/venv"
 "${SMOKE_DIR}/venv/bin/pip" install --upgrade pip
-"${SMOKE_DIR}/venv/bin/pip" install "${WHEEL_ABS_PATH}"
+"${SMOKE_DIR}/venv/bin/pip" install "${WHEEL_PATH}"
 
 (
   cd "${SMOKE_DIR}"
-  "${SMOKE_DIR}/venv/bin/python" - "${SUCCESS_MESSAGE}" <<'PY'
+  "${SMOKE_DIR}/venv/bin/python" - "${LABEL}" <<'PY'
 import sys
 import jsonschema
 from topostream.io.schema_validate import validate_token
+
+label = sys.argv[1]
 
 validate_token(
     {
@@ -153,6 +80,6 @@ except jsonschema.ValidationError:
     pass
 else:
     raise AssertionError("Expected ValidationError for invalid token")
-print(sys.argv[1])
+print(f"{label} smoke test passed.")
 PY
 )

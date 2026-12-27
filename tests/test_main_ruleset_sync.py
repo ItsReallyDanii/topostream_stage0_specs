@@ -286,8 +286,18 @@ def test_drift_audit_workflow_is_read_only_and_scheduled():
     assert isinstance(triggers, dict)
     assert "schedule" in triggers
     assert "workflow_dispatch" in triggers
-    assert "pull_request" not in triggers
+    assert "pull_request" in triggers
+    assert "push" in triggers
+    for event_name in ("pull_request", "push"):
+        event_cfg = triggers[event_name]
+        assert isinstance(event_cfg, dict)
+        assert "main" in event_cfg.get("branches", [])
+        paths = set(event_cfg.get("paths", []))
+        assert ".github/rulesets/main.json" in paths
+        assert ".github/workflows/ci.yml" in paths
+        assert "scripts/sync_main_ruleset.sh" in paths
     assert parsed.get("permissions") == {"contents": "read"}
+    assert "./scripts/sync_main_ruleset.sh --check-local" in text
     expected_cmd = (
         './scripts/sync_main_ruleset.sh --check --repo "${GITHUB_REPOSITORY}" '
         "--allow-unverified-auto-merge"

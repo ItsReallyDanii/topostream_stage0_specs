@@ -58,13 +58,13 @@ _ENERGY_RESYNC_INTERVAL: int = 1000
 # ===================================================================
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _wrap(dtheta: float) -> float:
     """Normative angle wrap: arctan2(sin(Δθ), cos(Δθ)) — SPEC_FORMULAE §1."""
     return math.atan2(math.sin(dtheta), math.cos(dtheta))
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _xorshift_next(state: np.ndarray) -> np.uint64:
     """Advance xorshift64 state and return raw 64-bit value."""
     x = state[0]
@@ -75,14 +75,14 @@ def _xorshift_next(state: np.ndarray) -> np.uint64:
     return x
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _xorshift_uniform(state: np.ndarray) -> float:
     """Uniform float in [0, 1)."""
     v = _xorshift_next(state)
     return (v >> np.uint64(11)) / 9007199254740992.0  # / 2^53
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _xorshift_int(state: np.ndarray, n: int) -> int:
     """Uniform integer in [0, n)."""
     v = _xorshift_next(state)
@@ -94,7 +94,7 @@ def _xorshift_int(state: np.ndarray, n: int) -> int:
 # ===================================================================
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _metropolis_sweep_core(
     theta: np.ndarray,
     L: int,
@@ -147,7 +147,7 @@ def _metropolis_sweep_core(
         # Energy change: dE = −J Σ_nn [cos(θ_new − θ_k) − cos(θ_old − θ_k)]
         dE = 0.0
         for theta_k in (theta[ip, j], theta[im, j], theta[i, jp], theta[i, jm]):
-            dE += math.cos(theta_old - theta_k) - math.cos(theta_new - theta_k)
+            dE += math.cos(theta_new - theta_k) - math.cos(theta_old - theta_k)
         dE *= -J
 
         # Metropolis accept / reject
@@ -170,7 +170,7 @@ def _metropolis_sweep_core(
     return energy / n_sites
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _total_energy(
     cos_t: np.ndarray,
     sin_t: np.ndarray,
@@ -194,7 +194,7 @@ def _total_energy(
     return energy
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _run_xy_sweeps(
     theta: np.ndarray,
     cos_t: np.ndarray,
@@ -259,9 +259,9 @@ def _run_xy_sweeps(
             sum_c = cos_t[ip, j] + cos_t[im, j] + cos_t[i, jp] + cos_t[i, jm]
             sum_s = sin_t[ip, j] + sin_t[im, j] + sin_t[i, jp] + sin_t[i, jm]
 
-            # Match exact dE sign convention of _metropolis_sweep_core:
-            # dE = -J * sum_nn [cos(theta_old - theta_k) - cos(theta_new - theta_k)]
-            dE = -J * ((c_old - c_new) * sum_c + (s_old - s_new) * sum_s)
+            # Energy change:
+            # dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
+            dE = -J * ((c_new - c_old) * sum_c + (s_new - s_old) * sum_s)
 
             # Metropolis accept / reject
             accepted = False
@@ -278,7 +278,7 @@ def _run_xy_sweeps(
                 cos_t[i, j] = c_new
                 sin_t[i, j] = s_new
                 if track_energy:
-                    energy -= dE
+                    energy += dE
 
         if track_energy:
             energies_out[sweep] = energy / n_sites
@@ -286,7 +286,7 @@ def _run_xy_sweeps(
     return energy
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _angle_to_state(angle: float, allowed: np.ndarray) -> np.int8:
     """Map an arbitrary angle to its nearest q=6 clock state index (0..5)."""
     best_k = 0
@@ -299,7 +299,7 @@ def _angle_to_state(angle: float, allowed: np.ndarray) -> np.int8:
     return np.int8(best_k)
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _angles_to_states(theta: np.ndarray, allowed: np.ndarray) -> np.ndarray:
     """Map a 2-D angle lattice to integer q=6 clock states (0..5)."""
     L = theta.shape[0]
@@ -310,7 +310,7 @@ def _angles_to_states(theta: np.ndarray, allowed: np.ndarray) -> np.ndarray:
     return state
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _total_energy_int(state: np.ndarray, L: int, J: float) -> float:
     """Compute total lattice energy from integer clock6 states (0..5)."""
     energy = 0.0
@@ -324,7 +324,7 @@ def _total_energy_int(state: np.ndarray, L: int, J: float) -> float:
     return energy
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _metropolis_sweep_clock6_int(
     state: np.ndarray,
     L: int,
@@ -394,25 +394,26 @@ def _metropolis_sweep_clock6_int(
         s_jp = state[i, jp]
         s_jm = state[i, jm]
 
-        # Energy change using existing sign convention
+        # Energy change:
+        # dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
         dE = (
-            (_COS_TABLE[s_old, s_ip] - _COS_TABLE[s_new, s_ip])
-            + (_COS_TABLE[s_old, s_im] - _COS_TABLE[s_new, s_im])
-            + (_COS_TABLE[s_old, s_jp] - _COS_TABLE[s_new, s_jp])
-            + (_COS_TABLE[s_old, s_jm] - _COS_TABLE[s_new, s_jm])
+            (_COS_TABLE[s_new, s_ip] - _COS_TABLE[s_old, s_ip])
+            + (_COS_TABLE[s_new, s_im] - _COS_TABLE[s_old, s_im])
+            + (_COS_TABLE[s_new, s_jp] - _COS_TABLE[s_old, s_jp])
+            + (_COS_TABLE[s_new, s_jm] - _COS_TABLE[s_old, s_jm])
         ) * (-J)
 
         # Metropolis accept / reject
         if dE < 0.0:
             state[i, j] = np.int8(s_new)
             if track_energy:
-                energy -= dE
+                energy += dE
         else:
             r2 = _xorshift_uniform(rng_state)
             if r2 < math.exp(-dE / T):
                 state[i, j] = np.int8(s_new)
                 if track_energy:
-                    energy -= dE
+                    energy += dE
 
     return energy
 

@@ -178,7 +178,7 @@ class TestHelicityEnsemble:
             dtheta_x = theta - np.roll(theta, -1, axis=1)
             sum_cos = float(np.sum(np.cos(dtheta_x)))
             sum_sin = float(np.sum(np.sin(dtheta_x)))
-            return (J / (L * L)) * (sum_cos - (1.0 / T) * sum_sin * sum_sin)
+            return (J / (L * L)) * (sum_cos - (J / T) * sum_sin * sum_sin)
 
         def _ref_ensemble(
             configs: list[np.ndarray], T: float, J: float = 1.0
@@ -273,3 +273,58 @@ class TestHelicityEnsemble:
         # Quadratic np.delete at n=5000 takes multiple seconds;
         # O(n) + Numba is well under 1s.
         assert elapsed < 2.0, f"compute_helicity_ensemble(n=5000) took {elapsed:.3f}s"
+
+
+# ---------------------------------------------------------------------------
+# J-scaling invariance and coupling edge cases
+# ---------------------------------------------------------------------------
+
+
+class TestHelicityCouplingScaling:
+    def test_single_config_T_over_J_invariance(self):
+        """Υ(L, k*T0, k*J0) / (k*J0) is invariant for all k > 0 at fixed T/J."""
+        rng = np.random.default_rng(123)
+        theta = rng.uniform(-math.pi, math.pi, size=(16, 16))
+        # Ensure the fluctuation term (sum_sin)^2 is strictly nonzero
+        dtheta_x = theta - np.roll(theta, -1, axis=1)
+        assert abs(float(np.sum(np.sin(dtheta_x)))) > 1e-6
+
+        T0, J0 = 0.9, 1.0
+        base_ups, base_err = compute_helicity(theta, T=T0, J=J0)
+        assert base_err == 0.0
+        base_scaled = base_ups / J0
+
+        for k in (0.25, 0.5, 1.5, 2.0, 3.7):
+            ups, err = compute_helicity(theta, T=k * T0, J=k * J0)
+            assert err == 0.0
+            assert ups / (k * J0) == pytest.approx(base_scaled, rel=1e-12, abs=1e-12)
+
+    def test_ensemble_T_over_J_invariance(self):
+        """compute_helicity_ensemble scales mean and jackknife err linearly with J."""
+        rng = np.random.default_rng(124)
+        configs = [rng.uniform(-math.pi, math.pi, size=(16, 16)) for _ in range(12)]
+
+        T0, J0 = 0.9, 1.0
+        base_mean, base_err = compute_helicity_ensemble(configs, T=T0, J=J0)
+        assert base_err > 0.0
+
+        for k in (0.5, 1.5, 2.0, 4.0):
+            mean_val, err_val = compute_helicity_ensemble(configs, T=k * T0, J=k * J0)
+            assert mean_val / (k * J0) == pytest.approx(
+                base_mean / J0, rel=1e-12, abs=1e-12
+            )
+            assert err_val / (k * J0) == pytest.approx(
+                base_err / J0, rel=1e-12, abs=1e-12
+            )
+
+    def test_zero_coupling_returns_zero(self):
+        """J = 0.0 returns 0.0 cleanly without numerical errors."""
+        theta = random_field(16, seed=77)
+        ups, err = compute_helicity(theta, T=0.9, J=0.0)
+        assert ups == 0.0
+        assert err == 0.0
+
+        configs = [random_field(16, seed=s) for s in (77, 78, 79)]
+        ens_mean, ens_err = compute_helicity_ensemble(configs, T=0.9, J=0.0)
+        assert ens_mean == 0.0
+        assert ens_err == 0.0

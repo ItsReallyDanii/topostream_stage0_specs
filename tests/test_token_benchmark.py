@@ -21,6 +21,9 @@ They directly construct token dicts and JSONL files to test the consumer.
 from __future__ import annotations
 
 import json
+import math
+
+import numpy as np
 
 from tests.helpers import make_provenance, make_vortex_token
 from topostream.analysis.token_benchmark import (
@@ -162,6 +165,181 @@ class TestSpatialMatching:
         assert result.n_matched == 0
         assert result.recall == 0.0
         assert result.precision == 0.0
+
+    def test_tol_zero_exact_coincidence_only(self):
+        """tol=0.0 matches only exact coincident same-charge vortices."""
+        ref = [
+            VortexRecord("r1", 2.5, 3.5, +1, 1.0, 1.0),
+            VortexRecord("r2", 8.5, 8.5, -1, 1.0, 1.0),
+        ]
+        cand = [
+            VortexRecord("c1", 2.5, 3.5, +1, 1.0, 1.0),
+            VortexRecord("c2", 8.5 + 1e-9, 8.5, -1, 1.0, 1.0),
+        ]
+        result = match_vortex_sets(ref, cand, L=16, tol=0.0)
+        assert result.n_matched == 1
+        assert result.matched_distances == [0.0]
+
+    def test_negative_tol_returns_no_matches(self):
+        """tol < 0.0 safely skips queries and returns zero matches."""
+        vortices = [
+            VortexRecord("v1", 0.5, 0.5, +1, 1.0, 1.0),
+            VortexRecord("v2", 4.5, 4.5, -1, 1.0, 1.0),
+        ]
+        result = match_vortex_sets(vortices, vortices, L=16, tol=-0.5)
+        assert result.n_ref == 2
+        assert result.n_cand == 2
+        assert result.n_matched == 0
+        assert result.recall == 0.0
+        assert result.precision == 0.0
+        assert result.false_positive_rate == 1.0
+        assert result.matched_distances == []
+
+    def test_exact_boundary_distance_included(self):
+        """Pairs at exact d == tol (axis-aligned and diagonal) are matched."""
+        ref = [
+            VortexRecord("r1", 1.0, 1.0, +1, 1.0, 1.0),
+            VortexRecord("r2", 8.0, 8.0, -1, 1.0, 1.0),
+        ]
+        cand = [
+            VortexRecord("c1", 2.5, 1.0, +1, 1.0, 1.0),  # d == 1.5
+            VortexRecord("c2", 9.0, 9.0, -1, 1.0, 1.0),  # d == sqrt(2)
+        ]
+        r_axis = match_vortex_sets([ref[0]], [cand[0]], L=16, tol=1.5)
+        assert r_axis.n_matched == 1
+        assert r_axis.matched_distances == [1.5]
+
+        diag = math.sqrt(2.0)
+        r_diag = match_vortex_sets([ref[1]], [cand[1]], L=16, tol=diag)
+        assert r_diag.n_matched == 1
+        assert r_diag.matched_distances == [diag]
+
+    def test_pbc_boundary_wrap_and_negative_eps_clamping(self):
+        """Matches across x, y, and corner PBC boundaries and tiny negative coords."""
+        L = 16
+        ref = [
+            VortexRecord("rx", 0.25, 5.0, +1, 1.0, 1.0),
+            VortexRecord("ry", 7.0, 0.25, +1, 1.0, 1.0),
+            VortexRecord("rc", 0.25, 0.25, -1, 1.0, 1.0),
+            VortexRecord("re", -1e-17, 10.0, -1, 1.0, 1.0),
+        ]
+        cand = [
+            VortexRecord("cx", 15.75, 5.0, +1, 1.0, 1.0),  # dx = 0.5
+            VortexRecord("cy", 7.0, 15.75, +1, 1.0, 1.0),  # dy = 0.5
+            VortexRecord("cc", 15.75, 15.75, -1, 1.0, 1.0),  # d = sqrt(0.5)
+            VortexRecord("ce", 0.0, 10.0, -1, 1.0, 1.0),  # d ~ 1e-17
+        ]
+        result = match_vortex_sets(ref, cand, L=L, tol=1.0)
+        assert result.n_matched == 4
+        assert result.recall == 1.0
+        assert result.precision == 1.0
+
+    def test_equidistant_tie_breaking(self):
+        """Equidistant candidates break ties by (d, i, j) identically to brute force."""
+        # r0 at (5.0, 5.0) is equidistant (d=1.0) to c0 (4.0, 5.0) and c1 (6.0, 5.0).
+        # r1 at (7.0, 5.0) is at d=1.0 from c1 and d=3.0 from c0.
+        # Greedy (d, i, j) picks (1.0, 0, 0) first, leaving c1 free for r1 -> 2 matches.
+        ref = [
+            VortexRecord("r0", 5.0, 5.0, +1, 1.0, 1.0),
+            VortexRecord("r1", 7.0, 5.0, +1, 1.0, 1.0),
+        ]
+        cand = [
+            VortexRecord("c0", 4.0, 5.0, +1, 1.0, 1.0),
+            VortexRecord("c1", 6.0, 5.0, +1, 1.0, 1.0),
+        ]
+        result = match_vortex_sets(ref, cand, L=16, tol=1.0)
+        assert result.n_matched == 2
+        assert result.matched_distances == [1.0, 1.0]
+
+    def test_empty_charge_groups(self):
+        """One charge group empty on ref or cand side does not error."""
+        ref_pos = [VortexRecord("r1", 1.5, 1.5, +1, 1.0, 1.0)]
+        cand_pos = [VortexRecord("c1", 1.5, 1.5, +1, 1.0, 1.0)]
+        cand_neg = [VortexRecord("c2", 1.5, 1.5, -1, 1.0, 1.0)]
+
+        res_same = match_vortex_sets(ref_pos, cand_pos, L=16, tol=1.5)
+        assert res_same.n_matched == 1
+
+        res_empty_ref_neg = match_vortex_sets(
+            ref_pos, cand_pos + cand_neg, L=16, tol=1.5
+        )
+        assert res_empty_ref_neg.n_matched == 1
+        assert res_empty_ref_neg.n_cand == 2
+
+        res_one_side_empty = match_vortex_sets(ref_pos, [], L=16, tol=1.5)
+        assert res_one_side_empty.n_matched == 0
+        assert res_one_side_empty.n_ref == 1
+
+    def test_equivalence_with_brute_force_dense_lattice(self):
+        """Bit-for-bit identical MatchResult against brute-force reference."""
+        rng = np.random.default_rng(42)
+        L = 32
+        n_ref = 160
+        n_cand = 175
+
+        ref = [
+            VortexRecord(
+                id=f"r_{k}",
+                x=float(rng.uniform(0.0, L)),
+                y=float(rng.uniform(0.0, L)),
+                charge=+1 if k % 2 == 0 else -1,
+                strength=1.0,
+                confidence=1.0,
+            )
+            for k in range(n_ref)
+        ]
+        # Mix perturbed ref positions (including PBC wrap) and random positions
+        cand = []
+        for k in range(n_cand):
+            if k < n_ref:
+                base = ref[k]
+                x = float((base.x + rng.normal(0.0, 0.7)) % L)
+                y = float((base.y + rng.normal(0.0, 0.7)) % L)
+                charge = base.charge
+            else:
+                x = float(rng.uniform(0.0, L))
+                y = float(rng.uniform(0.0, L))
+                charge = +1 if k % 2 == 0 else -1
+            cand.append(VortexRecord(f"c_{k}", x, y, charge, 1.0, 1.0))
+
+        def _brute_force(ref_list, cand_list, lattice_L, tol):
+            matched_distances = []
+            total_matched = 0
+            for charge_val in (+1, -1):
+                ref_c = [v for v in ref_list if v.charge == charge_val]
+                cand_c = [v for v in cand_list if v.charge == charge_val]
+                pairs = []
+                for i, rv in enumerate(ref_c):
+                    for j, cv in enumerate(cand_c):
+                        d = minimum_image_distance(rv.x, rv.y, cv.x, cv.y, lattice_L)
+                        if d <= tol:
+                            pairs.append((d, i, j))
+                pairs.sort()
+                used_ref = set()
+                used_cand = set()
+                for d, i, j in pairs:
+                    if i in used_ref or j in used_cand:
+                        continue
+                    used_ref.add(i)
+                    used_cand.add(j)
+                    matched_distances.append(d)
+                    total_matched += 1
+            nr = len(ref_list)
+            nc = len(cand_list)
+            return MatchResult(
+                n_ref=nr,
+                n_cand=nc,
+                n_matched=total_matched,
+                recall=total_matched / nr if nr > 0 else 0.0,
+                precision=total_matched / nc if nc > 0 else 0.0,
+                false_positive_rate=(nc - total_matched) / nc if nc > 0 else 0.0,
+                matched_distances=matched_distances,
+            )
+
+        for tol in (-1.0, 0.0, 0.75, 1.5, 5.0, float(L)):
+            actual = match_vortex_sets(ref, cand, L=L, tol=tol)
+            expected = _brute_force(ref, cand, L, tol)
+            assert actual == expected
 
 
 # ---------------------------------------------------------------------------

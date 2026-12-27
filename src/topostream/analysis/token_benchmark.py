@@ -28,7 +28,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+from scipy.spatial import cKDTree
+
 from topostream.extract.pairing import minimum_image_distance
+
+_EPS: float = 1e-12
+
 
 # ---------------------------------------------------------------------------
 # Data containers
@@ -173,6 +179,17 @@ def extract_pair_set(tokens: list[dict]) -> list[PairRecord]:
 # ---------------------------------------------------------------------------
 
 
+def _wrap_periodic_coords(coords: np.ndarray, L: float) -> np.ndarray:
+    """Wrap 2D coordinates into [0, L) for periodic cKDTree queries.
+
+    Clamps values >= L to 0.0 to guard against IEEE-754 rounding of tiny
+    negative values (e.g. ``np.mod(-1e-17, L) == L``).
+    """
+    wrapped = np.mod(coords, L)
+    wrapped[wrapped >= L] = 0.0
+    return wrapped
+
+
 def match_vortex_sets(
     ref: list[VortexRecord],
     cand: list[VortexRecord],
@@ -208,29 +225,51 @@ def match_vortex_sets(
     matched_distances: list[float] = []
     total_matched = 0
 
-    for charge_val in (+1, -1):
-        ref_c = [v for v in ref if v.charge == charge_val]
-        cand_c = [v for v in cand if v.charge == charge_val]
-        used_cand: set[int] = set()
+    if tol >= 0.0:
+        box_L = float(L)
+        search_r = tol * (1.0 + _EPS) + _EPS
 
-        # Build all distances, sort by distance, assign greedily.
-        pairs: list[tuple[float, int, int]] = []
-        for i, rv in enumerate(ref_c):
-            for j, cv in enumerate(cand_c):
-                d = minimum_image_distance(rv.x, rv.y, cv.x, cv.y, L)
-                if d <= tol:
-                    pairs.append((d, i, j))
-
-        pairs.sort()  # nearest first
-
-        used_ref: set[int] = set()
-        for d, i, j in pairs:
-            if i in used_ref or j in used_cand:
+        for charge_val in (+1, -1):
+            ref_c = [v for v in ref if v.charge == charge_val]
+            cand_c = [v for v in cand if v.charge == charge_val]
+            if not ref_c or not cand_c:
                 continue
-            used_ref.add(i)
-            used_cand.add(j)
-            matched_distances.append(d)
-            total_matched += 1
+
+            ref_coords = _wrap_periodic_coords(
+                np.array([(v.x, v.y) for v in ref_c], dtype=np.float64),
+                box_L,
+            )
+            cand_coords = _wrap_periodic_coords(
+                np.array([(v.x, v.y) for v in cand_c], dtype=np.float64),
+                box_L,
+            )
+            ref_tree = cKDTree(ref_coords, boxsize=[box_L, box_L])
+            cand_tree = cKDTree(cand_coords, boxsize=[box_L, box_L])
+            matches = ref_tree.query_ball_tree(cand_tree, r=search_r)
+
+            # Verify exact minimum-image distances, sort by (d, i, j), assign greedily.
+            pairs: list[tuple[float, int, int]] = []
+            for i, cand_indices in enumerate(matches):
+                if not cand_indices:
+                    continue
+                rv = ref_c[i]
+                for j in cand_indices:
+                    cv = cand_c[j]
+                    d = minimum_image_distance(rv.x, rv.y, cv.x, cv.y, L)
+                    if d <= tol:
+                        pairs.append((d, i, j))
+
+            pairs.sort()  # nearest first
+
+            used_ref: set[int] = set()
+            used_cand: set[int] = set()
+            for d, i, j in pairs:
+                if i in used_ref or j in used_cand:
+                    continue
+                used_ref.add(i)
+                used_cand.add(j)
+                matched_distances.append(d)
+                total_matched += 1
 
     n_ref = len(ref)
     n_cand = len(cand)

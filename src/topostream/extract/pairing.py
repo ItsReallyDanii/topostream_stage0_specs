@@ -21,11 +21,17 @@ from typing import Any
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import min_weight_full_bipartite_matching
+from scipy.spatial import cKDTree
 
 logger = logging.getLogger(__name__)
 
 # Sentinel used to mask entries beyond r_max (SPEC_ALGORITHMS §2 step 2).
 _INF_COST = 1e9
+
+# Minimum dense matrix size (n_v * n_a) before using the sparse periodic solver.
+_SPARSE_PAIRING_MIN_ENTRIES = 50_000
 
 
 # ---------------------------------------------------------------------------
@@ -103,33 +109,32 @@ def pair_vortices(
         count=n_a,
     )
 
-    dx = np.abs(vx[:, None] - ax[None, :])
-    dy = np.abs(vy[:, None] - ay[None, :])
-    rx = np.minimum(dx, L - dx)
-    ry = np.minimum(dy, L - dy)
-    cost = np.sqrt(rx * rx + ry * ry)
+    # ----- steps 1–3: solve min-cost bipartite matching (SPEC_ALGORITHMS §2) -----
+    use_sparse = n_v * n_a >= _SPARSE_PAIRING_MIN_ENTRIES and 0.0 <= r_max < L / 2.0
+    if use_sparse:
+        try:
+            matched_edges = _pair_vortices_sparse(vx, vy, ax, ay, L, r_max)
+        except ValueError:
+            logger.debug(
+                "pair_vortices: sparse full matching infeasible; "
+                "falling back to dense solver."
+            )
+            matched_edges = _pair_vortices_dense(vx, vy, ax, ay, L, r_max)
+    else:
+        matched_edges = _pair_vortices_dense(vx, vy, ax, ay, L, r_max)
 
-    # ----- step 2: mask beyond r_max (SPEC_ALGORITHMS §2.2) -----
-    cost_masked = np.where(cost > r_max, _INF_COST, cost)
-
-    # ----- step 3: solve (SPEC_ALGORITHMS §2.3) -----
-    row_ind, col_ind = linear_sum_assignment(cost_masked)
-
-    # ----- step 4–5: classify matches vs unmatched -----
+    # ----- steps 4–5: classify matches vs unmatched -----
     matched_v: set[int] = set()
     matched_a: set[int] = set()
     pairs: list[dict] = []
 
-    for i, j in zip(row_ind, col_ind, strict=True):
-        if cost_masked[i, j] >= _INF_COST:
-            # Assigned but penalised → treat as unmatched (SPEC_ALGORITHMS §2.4)
-            continue
+    for i, j, separation_r in matched_edges:
         v_id = vortices[i]["vortex"]["id"]
         a_id = antivortices[j]["vortex"]["id"]
         pair_token = _make_pair_token(
             vortex_id=v_id,
             antivortex_id=a_id,
-            separation_r=float(cost[i, j]),  # true distance, not masked
+            separation_r=separation_r,
             r_max_used=float(r_max),
             provenance=provenance,
         )
@@ -228,6 +233,102 @@ def extract_and_pair_tokens(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _pair_vortices_dense(
+    vx: np.ndarray,
+    vy: np.ndarray,
+    ax: np.ndarray,
+    ay: np.ndarray,
+    L: int,
+    r_max: float,
+) -> list[tuple[int, int, float]]:
+    """Solve periodic min-cost pairing with a dense cost matrix and Hungarian solver."""
+    dx = np.abs(vx[:, None] - ax[None, :])
+    dy = np.abs(vy[:, None] - ay[None, :])
+    rx = np.minimum(dx, L - dx)
+    ry = np.minimum(dy, L - dy)
+    cost = np.sqrt(rx * rx + ry * ry)
+
+    # Mask entries beyond r_max (SPEC_ALGORITHMS §2.2)
+    cost_masked = np.where(cost > r_max, _INF_COST, cost)
+
+    # Solve (SPEC_ALGORITHMS §2.3)
+    row_ind, col_ind = linear_sum_assignment(cost_masked)
+
+    matched: list[tuple[int, int, float]] = []
+    for i, j in zip(row_ind, col_ind, strict=True):
+        if cost_masked[i, j] >= _INF_COST:
+            # Assigned but penalised → treat as unmatched (SPEC_ALGORITHMS §2.4)
+            continue
+        matched.append((int(i), int(j), float(cost[i, j])))
+    return matched
+
+
+def _pair_vortices_sparse(
+    vx: np.ndarray,
+    vy: np.ndarray,
+    ax: np.ndarray,
+    ay: np.ndarray,
+    L: int,
+    r_max: float,
+) -> list[tuple[int, int, float]]:
+    """Solve periodic min-cost pairing via cKDTree radius queries and sparse matching.
+
+    Raises ValueError if no full matching of size ``min(len(vx), len(ax))``
+    exists within ``r_max`` so the caller can fall back to ``_pair_vortices_dense``.
+    """
+    box = float(L)
+    vx_mod = np.mod(vx, box)
+    vx_mod[vx_mod >= box] = 0.0
+    vy_mod = np.mod(vy, box)
+    vy_mod[vy_mod >= box] = 0.0
+    ax_mod = np.mod(ax, box)
+    ax_mod[ax_mod >= box] = 0.0
+    ay_mod = np.mod(ay, box)
+    ay_mod[ay_mod >= box] = 0.0
+
+    v_coords = np.column_stack((vx_mod, vy_mod))
+    a_coords = np.column_stack((ax_mod, ay_mod))
+
+    v_tree = cKDTree(v_coords, boxsize=box)
+    a_tree = cKDTree(a_coords, boxsize=box)
+    coo = v_tree.sparse_distance_matrix(
+        a_tree,
+        max_distance=r_max,
+        output_type="coo_matrix",
+    )
+
+    if coo.nnz == 0:
+        return []
+
+    n_v = len(vx)
+    n_a = len(ax)
+    if coo.nnz < min(n_v, n_a):
+        raise ValueError("no full matching exists")
+
+    # Shift weights by +1.0 so zero-distance (r == 0.0) edges stay strictly
+    # positive and are not dropped when constructing the CSR graph.
+    graph = csr_matrix(
+        (coo.data + 1.0, (coo.row, coo.col)),
+        shape=(n_v, n_a),
+    )
+    row_ind, col_ind = min_weight_full_bipartite_matching(graph)
+
+    return [
+        (
+            int(i),
+            int(j),
+            minimum_image_distance(
+                float(vx_mod[i]),
+                float(vy_mod[i]),
+                float(ax_mod[j]),
+                float(ay_mod[j]),
+                L,
+            ),
+        )
+        for i, j in zip(row_ind, col_ind, strict=True)
+    ]
 
 
 def _make_pair_token(

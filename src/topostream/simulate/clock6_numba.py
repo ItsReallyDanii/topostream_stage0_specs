@@ -52,7 +52,7 @@ _ALLOWED_ANGLES: np.ndarray = CLOCK6_ALLOWED_ANGLES
 # ===================================================================
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _metropolis_sweep_clock6(
     theta: np.ndarray,
     L: int,

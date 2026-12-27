@@ -8,7 +8,7 @@ Spec refs:   SPEC_FORMULAE.md §4, SPEC_METRICS.md §1.1
 
 Formula (SPEC_FORMULAE §4):
 
-    Υ = (1/L²) × [ ⟨Σ_x cos(θᵢ − θⱼ)⟩ − (1/T) × ⟨(Σ_x sin(θᵢ − θⱼ))²⟩ ]
+    Υ = (J/L²) × [ ⟨Σ_x cos(θᵢ − θⱼ)⟩ − (J/T) × ⟨(Σ_x sin(θᵢ − θⱼ))²⟩ ]
 
 where Σ_x runs over ALL horizontal bonds only (twist in x-direction).
 
@@ -108,7 +108,7 @@ def compute_helicity_ensemble(
 # Internals — Numba-compiled per-site accumulation, no temporary (L, L) arrays
 # ---------------------------------------------------------------------------
 
-@numba.njit
+@numba.njit(cache=True)
 def _helicity_single_numba(theta: np.ndarray, T: float, J: float) -> float:
     """Numba-compiled kernel for Υ on one configuration (SPEC_FORMULAE §4)."""
     L = theta.shape[0]
@@ -120,13 +120,13 @@ def _helicity_single_numba(theta: np.ndarray, T: float, J: float) -> float:
             dtheta = theta[i, j] - theta[i, j_next]
             sum_cos += math.cos(dtheta)
             sum_sin += math.sin(dtheta)
-    return (J / (L * L)) * (sum_cos - (1.0 / T) * sum_sin * sum_sin)
+    return (J / (L * L)) * (sum_cos - (J / T) * sum_sin * sum_sin)
 
 
 def _helicity_single(theta: np.ndarray, T: float, J: float) -> float:
     """Compute Υ for one configuration (SPEC_FORMULAE §4).
 
-    Υ = (1/L²) × [ Σ_x cos(Δθ) − (1/T) × (Σ_x sin(Δθ))² ]
+    Υ = (J/L²) × [ Σ_x cos(Δθ) − (J/T) × (Σ_x sin(Δθ))² ]
 
     Σ_x sums over all L² horizontal bonds (site (i,j) → (i, (j+1)%L)).
     """

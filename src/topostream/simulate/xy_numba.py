@@ -35,7 +35,7 @@ from topostream.simulate._mc_common import (
 # Numba-jitted core (NO pure-Python per-spin loops)
 # ===================================================================
 
-@numba.njit
+@numba.njit(cache=True)
 def _metropolis_sweep(
     theta: np.ndarray,
     L: int,

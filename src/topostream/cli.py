@@ -23,7 +23,7 @@ import json
 import logging
 import multiprocessing
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -314,6 +314,57 @@ def _run_sweep_worker(
     return sweep_idx, state, len(tokens)
 
 
+def _prewarm_numba_kernels(models: Iterable[str]) -> None:
+    """Pre-warm Numba-jitted kernels in the parent process before spawning workers.
+
+    Populates the on-disk Numba cache once for the models present in the active
+    configuration (``"XY"``, ``"clock6"``, or both) plus helicity calculation,
+    using minimal in-memory arrays whose dtypes and dimensions match runtime
+    calls.  Creates no output files and does not alter RNG seeds for real sweeps.
+    """
+    active_models = set(models)
+    warm_xy = "XY" in active_models
+    warm_clock6 = "clock6" in active_models
+    if not (warm_xy or warm_clock6):
+        return
+
+    from topostream.metrics.helicity import _helicity_single_numba
+    from topostream.simulate._mc_common import _STEP_SIZE, _make_rng_state
+
+    L = 2
+    theta = np.zeros((L, L), dtype=np.float64)
+    order = np.empty(L * L, dtype=np.int64)
+    rng_state = _make_rng_state(1)
+
+    if warm_xy:
+        from topostream.simulate._mc_common import _run_xy_sweeps, _total_energy
+
+        cos_t = np.ones((L, L), dtype=np.float64)
+        sin_t = np.zeros((L, L), dtype=np.float64)
+        energies_out = np.empty(1, dtype=np.float64)
+        energy = _total_energy(cos_t, sin_t, L, 1.0)
+        _run_xy_sweeps(
+            theta, cos_t, sin_t, order, L, 1.0, 1.0, rng_state,
+            _STEP_SIZE, 1, True, energy, energies_out,
+        )
+
+    if warm_clock6:
+        from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
+        from topostream.simulate._mc_common import (
+            _angles_to_states,
+            _metropolis_sweep_clock6_int,
+            _total_energy_int,
+        )
+
+        state = _angles_to_states(theta, CLOCK6_ALLOWED_ANGLES)
+        energy = _total_energy_int(state, L, 1.0)
+        _metropolis_sweep_clock6_int(
+            state, L, 1.0, 1.0, rng_state, _STEP_SIZE, order, True, energy,
+        )
+
+    _helicity_single_numba(theta, 1.0, 1.0)
+
+
 def _terminate_executor(executor: ProcessPoolExecutor) -> None:
     """Cancel pending futures and terminate any live worker processes."""
     procs = list((getattr(executor, "_processes", None) or {}).values())
@@ -371,6 +422,7 @@ def cmd_reproduce(args: argparse.Namespace) -> None:
                 len(tokens),
             )
     else:
+        _prewarm_numba_kernels(models)
         mp_ctx = multiprocessing.get_context("spawn")
         executor = ProcessPoolExecutor(max_workers=workers, mp_context=mp_ctx)
         future_to_job: dict[

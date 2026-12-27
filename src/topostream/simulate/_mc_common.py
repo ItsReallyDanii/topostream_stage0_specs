@@ -52,6 +52,21 @@ _INV_STEP_ANGLE: float = 3.0 / math.pi
 _HALF_STEP: float = math.pi / 6.0
 _ENERGY_RESYNC_INTERVAL: int = 1000
 
+# Exact integer 2 * (cos(s_new - s_k) - cos(s_old - s_k)) lookup table, shape (6, 6, 6).
+# For q=6 clock states, 2 * cos((a - b) * pi / 3) is exact in {-2, -1, 1, 2},
+# so 2 * dE / J is an exact integer in [-16, 16].
+_COS_INT: tuple[int, ...] = (2, 1, -1, -2, -1, 1)
+_DELTA_COS_INT: np.ndarray = np.array(
+    [
+        [
+            [_COS_INT[(s_new - s_k) % _Q] - _COS_INT[(s_old - s_k) % _Q] for s_k in range(_Q)]
+            for s_old in range(_Q)
+        ]
+        for s_new in range(_Q)
+    ],
+    dtype=np.int64,
+)
+
 
 # ===================================================================
 # Numba-jitted angle wrapping & Xorshift64 PRNG
@@ -322,6 +337,172 @@ def _total_energy_int(state: np.ndarray, L: int, J: float) -> float:
 
 
 @numba.njit(cache=True)
+def _build_clock6_exp_lut(J: float, T: float) -> np.ndarray:
+    """Precompute 17 Boltzmann factors exp(-0.5 * k * J / T) for k in 0..16."""
+    lut = np.empty(17, dtype=np.float64)
+    lut[0] = 1.0
+    if J > 0.0:
+        factor = -0.5 * J / T
+        for k in range(1, 17):
+            lut[k] = math.exp(factor * k)
+    else:
+        for k in range(1, 17):
+            lut[k] = 0.0
+    return lut
+
+
+@numba.njit(cache=True)
+def _run_clock6_sweeps(
+    state: np.ndarray,
+    order: np.ndarray,
+    L: int,
+    T: float,
+    J: float,
+    rng_state: np.ndarray,
+    step_size: float,
+    exp_lut: np.ndarray,
+    n_sweeps: int,
+    track_energy: bool,
+    energy: float,
+    energies_out: np.ndarray,
+) -> float:
+    """Run ``n_sweeps`` q=6 Clock Metropolis sweeps in place using discrete LUTs.
+
+    Uses an int8 lattice (0..5), precomputed ``_DELTA_COS_INT`` and 17-entry
+    ``exp_lut`` Boltzmann tables, a hoisted scalar ``xorshift64`` state,
+    power-of-2 bitmask coordinate decoding, no-op short-circuiting with exact
+    RNG consumption, and optional incremental energy tracking with periodic
+    resynchronization every ``_ENERGY_RESYNC_INTERVAL`` sweeps.
+    """
+    n_sites = L * L
+    Lm1 = L - 1
+    fast_step = step_size <= _STEP_SIZE
+    positive_J = J > 0.0
+    half_J = 0.5 * J
+
+    is_pow2 = (L & (L - 1)) == 0
+    l_shift = 0
+    if is_pow2:
+        tmp = L
+        while tmp > 1:
+            tmp >>= 1
+            l_shift += 1
+    l_mask = Lm1
+
+    rng = rng_state[0]
+
+    for sweep in range(n_sweeps):
+        # Reinitialise and shuffle site visit order (Fisher-Yates in place)
+        for k in range(n_sites):
+            order[k] = k
+        for k in range(n_sites - 1, 0, -1):
+            rng ^= rng << np.uint64(13)
+            rng ^= rng >> np.uint64(7)
+            rng ^= rng << np.uint64(17)
+            j_idx = int(rng % np.uint64(k + 1))
+            order[k], order[j_idx] = order[j_idx], order[k]
+
+        for idx in range(n_sites):
+            site = order[idx]
+            if is_pow2:
+                i = site >> l_shift
+                j = site & l_mask
+            else:
+                i = site // L
+                j = site - i * L
+
+            s_old = int(state[i, j])
+
+            # Propose continuous move and project arithmetically to nearest clock state
+            rng ^= rng << np.uint64(13)
+            rng ^= rng >> np.uint64(7)
+            rng ^= rng << np.uint64(17)
+            r1 = (rng >> np.uint64(11)) / 9007199254740992.0
+            dtheta_prop = step_size * (2.0 * r1 - 1.0)
+            if fast_step:
+                if dtheta_prop > _HALF_STEP:
+                    s_new = s_old + 1
+                    if s_new == 6:
+                        s_new = 0
+                elif dtheta_prop < -_HALF_STEP:
+                    s_new = s_old - 1
+                    if s_new < 0:
+                        s_new = 5
+                else:
+                    # Preserve exact xorshift64 consumption from the dE == 0 else-branch
+                    rng ^= rng << np.uint64(13)
+                    rng ^= rng >> np.uint64(7)
+                    rng ^= rng << np.uint64(17)
+                    continue
+            else:
+                step_shift = int(np.floor(dtheta_prop * _INV_STEP_ANGLE + 0.5))
+                s_new = (s_old + step_shift) % 6
+                if s_new == s_old:
+                    rng ^= rng << np.uint64(13)
+                    rng ^= rng >> np.uint64(7)
+                    rng ^= rng << np.uint64(17)
+                    continue
+
+            # Nearest neighbours with PBC
+            ip = i + 1 if i < Lm1 else 0
+            im = i - 1 if i > 0 else Lm1
+            jp = j + 1 if j < Lm1 else 0
+            jm = j - 1 if j > 0 else Lm1
+
+            s_ip = state[ip, j]
+            s_im = state[im, j]
+            s_jp = state[i, jp]
+            s_jm = state[i, jm]
+
+            # Exact integer dE_int = 2 * dE / J = -sum_nn 2 * [cos(s_new - s_k) - cos(s_old - s_k)]
+            dE_int = -(
+                _DELTA_COS_INT[s_new, s_old, s_ip]
+                + _DELTA_COS_INT[s_new, s_old, s_im]
+                + _DELTA_COS_INT[s_new, s_old, s_jp]
+                + _DELTA_COS_INT[s_new, s_old, s_jm]
+            )
+
+            # Metropolis accept / reject
+            if positive_J:
+                if dE_int < 0:
+                    state[i, j] = np.int8(s_new)
+                    if track_energy:
+                        energy += half_J * dE_int
+                else:
+                    rng ^= rng << np.uint64(13)
+                    rng ^= rng >> np.uint64(7)
+                    rng ^= rng << np.uint64(17)
+                    r2 = (rng >> np.uint64(11)) / 9007199254740992.0
+                    if r2 < exp_lut[dE_int]:
+                        state[i, j] = np.int8(s_new)
+                        if track_energy:
+                            energy += half_J * dE_int
+            else:
+                dE = half_J * dE_int
+                if dE < 0.0:
+                    state[i, j] = np.int8(s_new)
+                    if track_energy:
+                        energy += dE
+                else:
+                    rng ^= rng << np.uint64(13)
+                    rng ^= rng >> np.uint64(7)
+                    rng ^= rng << np.uint64(17)
+                    r2 = (rng >> np.uint64(11)) / 9007199254740992.0
+                    if r2 < math.exp(-dE / T):
+                        state[i, j] = np.int8(s_new)
+                        if track_energy:
+                            energy += dE
+
+        if track_energy:
+            if (sweep + 1) % _ENERGY_RESYNC_INTERVAL == 0:
+                energy = _total_energy_int(state, L, J)
+            energies_out[sweep] = energy / n_sites
+
+    rng_state[0] = rng
+    return energy
+
+
+@numba.njit(cache=True)
 def _metropolis_sweep_clock6_int(
     state: np.ndarray,
     L: int,
@@ -335,83 +516,25 @@ def _metropolis_sweep_clock6_int(
 ) -> float:
     """One full Metropolis sweep over all L² sites using integer clock6 states.
 
-    Uses an int8 lattice (0..5), precomputed _COS_TABLE, arithmetic projection,
-    no-op short-circuiting with identical xorshift64 consumption, and optional
-    incremental energy tracking.
+    Delegates to ``_run_clock6_sweeps`` with ``n_sweeps=1`` so single-sweep
+    wrappers and batched runs share identical transition logic.
     """
-    n_sites = L * L
-    Lm1 = L - 1
-    fast_step = step_size <= _STEP_SIZE
-
-    # Reinitialise and shuffle site visit order (Fisher-Yates in place)
-    for k in range(n_sites):
-        order[k] = k
-    for k in range(n_sites - 1, 0, -1):
-        j_idx = _xorshift_int(rng_state, k + 1)
-        order[k], order[j_idx] = order[j_idx], order[k]
-
-    for idx in range(n_sites):
-        site = order[idx]
-        i = site // L
-        j = site - i * L
-
-        s_old = int(state[i, j])
-
-        # Propose continuous move and project arithmetically to nearest clock state
-        r1 = _xorshift_uniform(rng_state)
-        dtheta_prop = step_size * (2.0 * r1 - 1.0)
-        if fast_step:
-            if dtheta_prop > _HALF_STEP:
-                s_new = s_old + 1
-                if s_new == 6:
-                    s_new = 0
-            elif dtheta_prop < -_HALF_STEP:
-                s_new = s_old - 1
-                if s_new < 0:
-                    s_new = 5
-            else:
-                # Preserve exact xorshift64 consumption from the dE == 0 else-branch
-                _xorshift_next(rng_state)
-                continue
-        else:
-            shift = int(math.floor(dtheta_prop * _INV_STEP_ANGLE + 0.5))
-            s_new = (s_old + shift) % 6
-            if s_new == s_old:
-                _xorshift_next(rng_state)
-                continue
-
-        # Nearest neighbours with PBC
-        ip = i + 1 if i < Lm1 else 0
-        im = i - 1 if i > 0 else Lm1
-        jp = j + 1 if j < Lm1 else 0
-        jm = j - 1 if j > 0 else Lm1
-
-        s_ip = state[ip, j]
-        s_im = state[im, j]
-        s_jp = state[i, jp]
-        s_jm = state[i, jm]
-
-        # Energy change: dE = -J * sum_nn [cos(theta_new - theta_k) - cos(theta_old - theta_k)]
-        dE = (
-            (_COS_TABLE[s_new, s_ip] - _COS_TABLE[s_old, s_ip])
-            + (_COS_TABLE[s_new, s_im] - _COS_TABLE[s_old, s_im])
-            + (_COS_TABLE[s_new, s_jp] - _COS_TABLE[s_old, s_jp])
-            + (_COS_TABLE[s_new, s_jm] - _COS_TABLE[s_old, s_jm])
-        ) * (-J)
-
-        # Metropolis accept / reject
-        if dE < 0.0:
-            state[i, j] = np.int8(s_new)
-            if track_energy:
-                energy += dE
-        else:
-            r2 = _xorshift_uniform(rng_state)
-            if r2 < math.exp(-dE / T):
-                state[i, j] = np.int8(s_new)
-                if track_energy:
-                    energy += dE
-
-    return energy
+    exp_lut = _build_clock6_exp_lut(J, T)
+    energies_out = np.empty(1 if track_energy else 0, dtype=np.float64)
+    return _run_clock6_sweeps(
+        state,
+        order,
+        L,
+        T,
+        J,
+        rng_state,
+        step_size,
+        exp_lut,
+        1,
+        track_energy,
+        energy,
+        energies_out,
+    )
 
 
 # ===================================================================
@@ -492,27 +615,55 @@ def _run_mc(
     configs: list[np.ndarray] = []
 
     if project_clock:
-        # Discrete Clock6: integer-state kernel with cosine LUT and periodic
-        # incremental energy resync.
+        # Discrete Clock6: batched integer-state kernel with delta-cosine and
+        # Boltzmann LUTs and periodic incremental energy resync.
         allowed_arr = CLOCK6_ALLOWED_ANGLES if allowed is None else allowed
         state = _angles_to_states(theta, allowed_arr)
+        exp_lut = _build_clock6_exp_lut(J, T)
 
-        for _ in range(N_equil):
-            _metropolis_sweep_clock6_int(
-                state, L, T, J, rng_state, _STEP_SIZE, order, False, 0.0
+        # --- Equilibration ---
+        if N_equil > 0:
+            empty_energies = np.empty(0, dtype=np.float64)
+            _run_clock6_sweeps(
+                state, order, L, T, J, rng_state, _STEP_SIZE, exp_lut,
+                N_equil, False, 0.0, empty_energies,
             )
 
-        energy_trace: list[float] = []
-        energy = _total_energy_int(state, L, J)
-        for sweep_idx in range(N_meas):
-            energy = _metropolis_sweep_clock6_int(
-                state, L, T, J, rng_state, _STEP_SIZE, order, True, energy
+        # --- Measurement ---
+        energy_arr = np.empty(max(N_meas, 0), dtype=np.float64)
+
+        if N_meas > 0:
+            energy = _total_energy_int(state, L, J)
+
+            # Sweep 0: always captured because 0 % N_thin == 0
+            energy = _run_clock6_sweeps(
+                state, order, L, T, J, rng_state, _STEP_SIZE, exp_lut,
+                1, True, energy, energy_arr[0:1],
             )
-            if (sweep_idx + 1) % _ENERGY_RESYNC_INTERVAL == 0:
-                energy = _total_energy_int(state, L, J)
-            energy_trace.append(energy / n_sites)
-            if sweep_idx % N_thin == 0:
-                configs.append(allowed_arr[state].copy())
+            # Fancy indexing returns a fresh float64 array; no .copy() needed.
+            configs.append(allowed_arr[state])
+
+            done = 1
+            sweeps_since_resync = 1
+            while done < N_meas:
+                remaining = N_meas - done
+                chunk = min(N_thin, remaining)
+                if sweeps_since_resync >= _ENERGY_RESYNC_INTERVAL:
+                    energy = _total_energy_int(state, L, J)
+                    sweeps_since_resync = 0
+                energy = _run_clock6_sweeps(
+                    state, order, L, T, J, rng_state, _STEP_SIZE, exp_lut,
+                    chunk, True, energy, energy_arr[done : done + chunk],
+                )
+                done += chunk
+                if chunk >= _ENERGY_RESYNC_INTERVAL:
+                    sweeps_since_resync = chunk % _ENERGY_RESYNC_INTERVAL
+                else:
+                    sweeps_since_resync += chunk
+                if remaining >= N_thin:
+                    configs.append(allowed_arr[state])
+
+        energy_trace = energy_arr.tolist()
     else:
         # Continuous XY: batched cached-trig sweeps with incremental energy tracking.
         cos_t = np.cos(theta)

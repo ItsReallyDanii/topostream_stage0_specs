@@ -386,6 +386,62 @@ class TestIncrementalEnergyAndIntKernel:
         e_full = reference_bond_energy_per_spin(theta, J=1.0)
         assert abs(e_sweep - e_full) < 1e-12
 
+    @pytest.mark.parametrize(
+        "L,N_equil,N_meas,N_thin",
+        [
+            (8, 0, 20, 5),      # N_equil=0
+            (8, 5, 10, 1),      # N_thin=1
+            (8, 5, 25, 10),     # N_meas not divisible by N_thin
+            (10, 5, 25, 7),     # non-power-of-2 L and non-divisible N_meas
+        ],
+    )
+    def test_run_clock6_batching_edge_cases_match_wrapper(
+        self, L: int, N_equil: int, N_meas: int, N_thin: int
+    ):
+        """Batched run_clock6 matches single-sweep wrapper across edge cases and returns distinct arrays."""
+        T, J, seed = 1.1, 1.0, 42
+        res = run_clock6(
+            L=L, T=T, J=J, N_equil=N_equil, N_meas=N_meas, N_thin=N_thin, seed=seed
+        )
+
+        theta = init_config_clock6(L, seed)
+        rng_state = _make_rng_state(seed)
+        for _ in range(N_equil):
+            _metropolis_sweep_clock6(theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES)
+        expected_configs: list[np.ndarray] = []
+        expected_energy: list[float] = []
+        for idx in range(N_meas):
+            e = _metropolis_sweep_clock6(theta, L, T, J, rng_state, _STEP_SIZE, _ALLOWED_ANGLES)
+            expected_energy.append(e)
+            if idx % N_thin == 0:
+                expected_configs.append(theta.copy())
+
+        assert len(res["configs"]) == len(expected_configs)
+        assert len(res["energy_per_spin"]) == N_meas
+        for c_got, c_exp in zip(res["configs"], expected_configs):
+            np.testing.assert_array_equal(c_got, c_exp)
+            assert not np.shares_memory(c_got, _ALLOWED_ANGLES)
+        for idx in range(len(res["configs"]) - 1):
+            assert not np.shares_memory(res["configs"][idx], res["configs"][idx + 1])
+        np.testing.assert_allclose(
+            res["energy_per_spin"], expected_energy, atol=1e-12, rtol=0.0
+        )
+
+    def test_run_clock6_n_meas_zero_raises_on_empty_helicity(self):
+        """N_meas=0 produces no measurement configs and raises ValueError in helicity, matching XY."""
+        with pytest.raises(ValueError, match="Need at least one configuration"):
+            run_clock6(L=8, T=1.1, J=1.0, N_equil=5, N_meas=0, N_thin=5, seed=42)
+
+    def test_energy_resync_non_dyadic_J_across_resync_interval(self):
+        """Incremental energy stays exact across >1000 sweeps even for non-dyadic J=0.7."""
+        L, T, J, n_thin = 10, 1.2, 0.7, 50
+        res = run_clock6(L=L, T=T, J=J, N_equil=10, N_meas=1150, N_thin=n_thin, seed=42)
+        for cfg_idx, cfg in enumerate(res["configs"]):
+            sweep_idx = cfg_idx * n_thin
+            e_inc = res["energy_per_spin"][sweep_idx]
+            e_full = reference_bond_energy_per_spin(cfg, J=J)
+            assert abs(e_inc - e_full) < 1e-12
+
 
 # ---------------------------------------------------------------------------
 # 8. Exact 3x3 canonical & L=8 heat-bath equilibrium benchmarks

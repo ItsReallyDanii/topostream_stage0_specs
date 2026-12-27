@@ -352,14 +352,18 @@ def _prewarm_numba_kernels(models: Iterable[str]) -> None:
         from topostream.metrics.clock import CLOCK6_ALLOWED_ANGLES
         from topostream.simulate._mc_common import (
             _angles_to_states,
-            _metropolis_sweep_clock6_int,
+            _build_clock6_exp_lut,
+            _run_clock6_sweeps,
             _total_energy_int,
         )
 
         state = _angles_to_states(theta, CLOCK6_ALLOWED_ANGLES)
         energy = _total_energy_int(state, L, 1.0)
-        _metropolis_sweep_clock6_int(
-            state, L, 1.0, 1.0, rng_state, _STEP_SIZE, order, True, energy,
+        exp_lut = _build_clock6_exp_lut(1.0, 1.0)
+        energies_out = np.empty(1, dtype=np.float64)
+        _run_clock6_sweeps(
+            state, order, L, 1.0, 1.0, rng_state, _STEP_SIZE, exp_lut,
+            1, True, energy, energies_out,
         )
 
     _helicity_single_numba(theta, 1.0, 1.0)

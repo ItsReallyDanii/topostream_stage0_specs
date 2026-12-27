@@ -39,6 +39,7 @@ from topostream.simulate.clock6_numba import (
     _STEP_SIZE,
 )
 from topostream.metrics.clock import compute_psi6
+from tests.helpers import reference_bond_energy_per_spin
 
 
 # ---------------------------------------------------------------------------
@@ -322,14 +323,6 @@ class TestNumbaJitClock6:
 # 7. Incremental energy equivalence and integer kernel regression tests
 # ---------------------------------------------------------------------------
 
-def _full_lattice_energy_per_spin(theta: np.ndarray, J: float = 1.0) -> float:
-    """Reference full-lattice energy per spin using direct cosine evaluation."""
-    L = theta.shape[0]
-    e_horiz = np.cos(theta - np.roll(theta, -1, axis=1))
-    e_vert = np.cos(theta - np.roll(theta, -1, axis=0))
-    return float(-J * np.sum(e_horiz + e_vert) / (L * L))
-
-
 class TestIncrementalEnergyAndIntKernel:
     """Verify incremental energy tracking and integer-state kernel equivalence."""
 
@@ -342,7 +335,7 @@ class TestIncrementalEnergyAndIntKernel:
         for cfg_idx, cfg in enumerate(result["configs"]):
             sweep_idx = cfg_idx * n_thin
             e_inc = result["energy_per_spin"][sweep_idx]
-            e_full = _full_lattice_energy_per_spin(cfg, J=1.0)
+            e_full = reference_bond_energy_per_spin(cfg, J=1.0)
             assert abs(e_inc - e_full) < 1e-12, (
                 f"L={L}, T={T}, sweep={sweep_idx}: incremental={e_inc:.15f} "
                 f"vs full={e_full:.15f}"
@@ -358,7 +351,7 @@ class TestIncrementalEnergyAndIntKernel:
         for cfg_idx, cfg in enumerate(result["configs"]):
             sweep_idx = cfg_idx * n_thin
             e_inc = result["energy_per_spin"][sweep_idx]
-            e_full = _full_lattice_energy_per_spin(cfg, J=J)
+            e_full = reference_bond_energy_per_spin(cfg, J=J)
             assert abs(e_inc - e_full) < 1e-12
 
     def test_float_and_int_sweep_kernels_match(self):
@@ -395,5 +388,5 @@ class TestIncrementalEnergyAndIntKernel:
             theta, 12, 1.0, 1.0, rng_state, _STEP_SIZE, _ALLOWED_ANGLES
         )
         assert _all_angles_valid(theta)
-        e_full = _full_lattice_energy_per_spin(theta, J=1.0)
+        e_full = reference_bond_energy_per_spin(theta, J=1.0)
         assert abs(e_sweep - e_full) < 1e-12

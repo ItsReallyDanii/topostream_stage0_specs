@@ -34,39 +34,18 @@ from topostream.analysis.token_benchmark import (
     result_to_dict,
 )
 from topostream.extract.pairing import minimum_image_distance
+from tests.helpers import make_provenance, make_vortex_token
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_vortex_token(x, y, charge, *, vid=None, confidence=1.0,
-                       model="XY", L=16, T=0.9, seed=42):
-    sign = "p" if charge > 0 else "m"
-    vid = vid or f"v_{sign}_{x:.0f}_{y:.0f}"
-    return {
-        "schema_version": "1.1.0",
-        "token_type": "vortex",
-        "provenance": {
-            "model": model, "L": L, "T": T, "seed": seed,
-            "sweep_index": 0, "schema_version": "1.1.0",
-        },
-        "vortex": {
-            "id": vid, "x": x, "y": y,
-            "charge": charge, "strength": 1.0,
-            "confidence": confidence,
-        },
-    }
-
-
 def _make_pair_token(v_id, a_id, sep_r, *, model="XY", L=16, T=0.9, seed=42):
     return {
         "schema_version": "1.1.0",
         "token_type": "pair",
-        "provenance": {
-            "model": model, "L": L, "T": T, "seed": seed,
-            "sweep_index": 0, "schema_version": "1.1.0",
-        },
+        "provenance": make_provenance(model=model, L=L, T=T, seed=seed),
         "pair": {
             "pair_id": f"pair_{v_id}_{a_id}",
             "vortex_id": v_id,
@@ -91,8 +70,8 @@ class TestTokenLoading:
 
     def test_load_tokens_reads_all_lines(self, tmp_path):
         tokens = [
-            _make_vortex_token(0.5, 0.5, +1),
-            _make_vortex_token(1.5, 1.5, -1),
+            make_vortex_token(0.5, 0.5, +1),
+            make_vortex_token(1.5, 1.5, -1),
         ]
         p = tmp_path / "tokens.jsonl"
         _write_jsonl(tokens, p)
@@ -102,8 +81,8 @@ class TestTokenLoading:
 
     def test_extract_vortex_set(self):
         tokens = [
-            _make_vortex_token(0.5, 0.5, +1),
-            _make_vortex_token(3.5, 3.5, -1),
+            make_vortex_token(0.5, 0.5, +1),
+            make_vortex_token(3.5, 3.5, -1),
             _make_pair_token("v1", "v2", 2.0),
         ]
         vortices = extract_vortex_set(tokens)
@@ -113,7 +92,7 @@ class TestTokenLoading:
 
     def test_extract_pair_set(self):
         tokens = [
-            _make_vortex_token(0.5, 0.5, +1),
+            make_vortex_token(0.5, 0.5, +1),
             _make_pair_token("vp", "vm", 1.5),
         ]
         pairs = extract_pair_set(tokens)
@@ -195,8 +174,8 @@ class TestCompareTokenStreams:
     def test_identical_streams_perfect_scores(self, tmp_path):
         """Same JSONL for ref and cand → recall=1, precision=1, PF_err=0."""
         tokens = [
-            _make_vortex_token(0.5, 0.5, +1),
-            _make_vortex_token(2.5, 2.5, -1),
+            make_vortex_token(0.5, 0.5, +1, vortex_id="v_p_0_0"),
+            make_vortex_token(2.5, 2.5, -1, vortex_id="v_m_2_2"),
             _make_pair_token("v_p_0_0", "v_m_2_2", 2.83),
         ]
         ref_path = tmp_path / "ref.jsonl"
@@ -218,16 +197,16 @@ class TestCompareTokenStreams:
         which producer emitted the tokens.
         """
         ref_tokens = [
-            _make_vortex_token(0.5, 0.5, +1, model="XY"),
-            _make_vortex_token(4.5, 4.5, -1, model="XY"),
+            make_vortex_token(0.5, 0.5, +1, model="XY"),
+            make_vortex_token(4.5, 4.5, -1, model="XY"),
         ]
         cand_tokens_xy = [
-            _make_vortex_token(0.5, 0.5, +1, model="XY"),
-            _make_vortex_token(4.5, 4.5, -1, model="XY"),
+            make_vortex_token(0.5, 0.5, +1, model="XY"),
+            make_vortex_token(4.5, 4.5, -1, model="XY"),
         ]
         cand_tokens_map = [
-            _make_vortex_token(0.5, 0.5, +1, model="map_mode"),
-            _make_vortex_token(4.5, 4.5, -1, model="map_mode"),
+            make_vortex_token(0.5, 0.5, +1, model="map_mode"),
+            make_vortex_token(4.5, 4.5, -1, model="map_mode"),
         ]
 
         ref_path = tmp_path / "ref.jsonl"

@@ -41,7 +41,7 @@ from topostream.map.adapters import (
     vector_map_to_theta,
     scalar_phase_map_to_theta,
 )
-from topostream.extract.vortices import extract_vortices
+from tests.helpers import count_vortices
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -50,21 +50,12 @@ from topostream.extract.vortices import extract_vortices
 L = 16   # small, fast; still ≥ 8 (vortex extractor minimum)
 
 
-def _prov(model: str, L: int = L, T: float = 1.0) -> dict:
-    return {"model": model, "L": L, "T": T, "seed": 42,
-            "sweep_index": 0, "schema_version": "1.1.0"}
-
-
 def _xy_theta(seed: int = 42) -> np.ndarray:
     return init_config(L, seed)
 
 
 def _clock6_theta(seed: int = 42) -> np.ndarray:
     return init_config_clock6(L, seed)
-
-
-def _count_vortices(theta: np.ndarray, model: str = "XY") -> int:
-    return len(extract_vortices(theta, _prov(model)))
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +252,7 @@ class TestEndToEndRoundTrip:
 
     def _baseline_vortex_count(self, model: str = "XY") -> int:
         theta = _xy_theta() if model == "XY" else _clock6_theta()
-        return _count_vortices(theta, model)
+        return count_vortices(theta, model=model, T=1.0)
 
     def _pipeline(self, theta: np.ndarray, *,
                   blur: float = 0.0,
@@ -271,7 +262,7 @@ class TestEndToEndRoundTrip:
                   model: str = "XY") -> dict:
         """Run forward model + degradations + adapter + extraction.
         Returns dict: theta_hat, n_baseline, n_recovered, n_nan_plaquettes."""
-        n_baseline = _count_vortices(theta, model)
+        n_baseline = count_vortices(theta, model=model, T=1.0)
         Mx, My = to_vector_map(theta)
         if blur > 0:
             Mx = apply_blur(Mx, sigma=blur)
@@ -297,7 +288,7 @@ class TestEndToEndRoundTrip:
                 if any(math.isnan(c) for c in corners):
                     nan_plaq += 1
 
-        n_recovered = _count_vortices(theta_hat, model)
+        n_recovered = count_vortices(theta_hat, model=model, T=1.0)
         return {
             "theta_hat": theta_hat,
             "n_baseline": n_baseline,

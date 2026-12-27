@@ -32,9 +32,10 @@ import json
 import math
 from pathlib import Path
 
-import jsonschema
 import numpy as np
 import pytest
+
+from topostream.io.schema_validate import validate_token
 
 # ---------------------------------------------------------------------------
 # Paths and fixtures
@@ -43,10 +44,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BENCH_DIR = REPO_ROOT / "benchmarks" / "stage1_xy_single_sweep"
 MANIFEST_PATH = BENCH_DIR / "manifest.json"
-SCHEMA_PATH = REPO_ROOT / "schemas" / "topology_event_stream.schema.json"
-
-with SCHEMA_PATH.open() as _f:
-    _SCHEMA = json.load(_f)
 
 with MANIFEST_PATH.open() as _f:
     _MANIFEST = json.load(_f)
@@ -99,7 +96,7 @@ class TestBenchmarkInvariants:
         with jsonl_path.open() as f:
             for line in f:
                 tok = json.loads(line.strip())
-                jsonschema.validate(tok, _SCHEMA)  # raises on failure
+                validate_token(tok)  # raises on failure
 
     def test_vortex_token_provenance(self, benchmark_outputs):
         jsonl_path = BENCH_DIR / _MANIFEST["artifacts"]["tokens_jsonl"]

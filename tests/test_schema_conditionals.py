@@ -16,17 +16,7 @@ from __future__ import annotations
 import pytest
 
 from topostream.io.schema_validate import validate_token
-
-
-def _base_prov() -> dict:
-    return {
-        "model": "XY",
-        "L": 16,
-        "T": 1.0,
-        "seed": 42,
-        "sweep_index": 0,
-        "schema_version": "1.1.0",
-    }
+from tests.helpers import make_provenance
 
 
 # ---------------------------------------------------------------------------
@@ -38,7 +28,7 @@ def _invalid_vortex_token() -> dict:
     return {
         "schema_version": "1.1.0",
         "token_type": "vortex",
-        "provenance": _base_prov(),
+        "provenance": make_provenance(L=16, T=1.0),
         # 'vortex' key intentionally missing
     }
 
@@ -48,7 +38,7 @@ def _invalid_pair_token() -> dict:
     return {
         "schema_version": "1.1.0",
         "token_type": "pair",
-        "provenance": _base_prov(),
+        "provenance": make_provenance(L=16, T=1.0),
         # 'pair' key intentionally missing
     }
 
@@ -58,7 +48,7 @@ def _invalid_sweep_delta_token() -> dict:
     return {
         "schema_version": "1.1.0",
         "token_type": "sweep_delta",
-        "provenance": _base_prov(),
+        "provenance": make_provenance(L=16, T=1.0),
         # 'sweep_delta' key intentionally missing
     }
 
@@ -100,7 +90,7 @@ class TestSchemaConditionalsPositiveControl:
         token = {
             "schema_version": "1.1.0",
             "token_type": "vortex",
-            "provenance": _base_prov(),
+            "provenance": make_provenance(L=16, T=1.0),
             "vortex": {
                 "id": "v_p_r004_c004",
                 "x": 4.5,
@@ -116,7 +106,7 @@ class TestSchemaConditionalsPositiveControl:
         token = {
             "schema_version": "1.1.0",
             "token_type": "pair",
-            "provenance": _base_prov(),
+            "provenance": make_provenance(L=16, T=1.0),
             "pair": {
                 "pair_id": "pair_001",
                 "vortex_id": "v_p_r004_c004",
@@ -131,7 +121,7 @@ class TestSchemaConditionalsPositiveControl:
         token = {
             "schema_version": "1.1.0",
             "token_type": "sweep_delta",
-            "provenance": _base_prov(),
+            "provenance": make_provenance(L=16, T=1.0),
             "sweep_delta": {
                 "delta_type": "vortex_density_change",
                 "T_from": 0.9,

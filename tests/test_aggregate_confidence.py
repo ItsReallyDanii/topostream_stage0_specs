@@ -22,6 +22,7 @@ from pathlib import Path
 
 import jsonschema
 import numpy as np
+import pytest
 
 from topostream.aggregate.confidence import (
     compute_condition_aggregate,

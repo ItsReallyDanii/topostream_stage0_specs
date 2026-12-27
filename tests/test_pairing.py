@@ -554,16 +554,16 @@ class TestVectorizedParity:
         L = 16
         prov = make_provenance(L=L)
         vortices = [
-            make_vortex_token(0.5, 4.5, +1, vortex_id="v_xwrap", L=L),
-            make_vortex_token(7.5, 0.5, +1, vortex_id="v_ywrap", L=L),
-            make_vortex_token(0.5, 0.5, +1, vortex_id="v_diag", L=L),
-            make_vortex_token(8.5, 8.5, +1, vortex_id="v_far", L=L),
+            make_vortex_token(0.5, 4.5, charge=+1, vortex_id="v_xwrap", L=L),
+            make_vortex_token(7.5, 0.5, charge=+1, vortex_id="v_ywrap", L=L),
+            make_vortex_token(0.5, 0.5, charge=+1, vortex_id="v_diag", L=L),
+            make_vortex_token(8.5, 8.5, charge=+1, vortex_id="v_far", L=L),
         ]
         antivortices = [
-            make_vortex_token(15.5, 4.5, -1, vortex_id="a_xwrap", L=L),
-            make_vortex_token(7.5, 14.5, -1, vortex_id="a_ywrap", L=L),
-            make_vortex_token(14.5, 15.5, -1, vortex_id="a_diag", L=L),
-            make_vortex_token(13.5, 13.5, -1, vortex_id="a_far", L=L),
+            make_vortex_token(15.5, 4.5, charge=-1, vortex_id="a_xwrap", L=L),
+            make_vortex_token(7.5, 14.5, charge=-1, vortex_id="a_ywrap", L=L),
+            make_vortex_token(14.5, 15.5, charge=-1, vortex_id="a_diag", L=L),
+            make_vortex_token(13.5, 13.5, charge=-1, vortex_id="a_far", L=L),
         ]
         for r_max in (2.0, 2.5, 4.0, 8.0):
             got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
@@ -586,7 +586,7 @@ class TestVectorizedParity:
             make_vortex_token(
                 float(rng.integers(0, L)) + 0.5,
                 float(rng.integers(0, L)) + 0.5,
-                +1,
+                charge=+1,
                 vortex_id=f"v{i:02d}",
                 L=L,
             )
@@ -596,7 +596,7 @@ class TestVectorizedParity:
             make_vortex_token(
                 float(rng.integers(0, L)) + 0.5,
                 float(rng.integers(0, L)) + 0.5,
-                -1,
+                charge=-1,
                 vortex_id=f"a{j:02d}",
                 L=L,
             )
@@ -617,12 +617,12 @@ class TestVectorizedParity:
         prov = make_provenance(L=L)
         # v0–a0 has exact PBC distance 3.0; v1–a1 has exact PBC distance 5.0 (3-4-5 triangle)
         vortices = [
-            make_vortex_token(0.5, 0.5, +1, vortex_id="v0", L=L),
-            make_vortex_token(10.5, 10.5, +1, vortex_id="v1", L=L),
+            make_vortex_token(0.5, 0.5, charge=+1, vortex_id="v0", L=L),
+            make_vortex_token(10.5, 10.5, charge=+1, vortex_id="v1", L=L),
         ]
         antivortices = [
-            make_vortex_token(29.5, 0.5, -1, vortex_id="a0", L=L),   # |29.5 - 0.5| = 29; L - 29 = 3.0
-            make_vortex_token(13.5, 14.5, -1, vortex_id="a1", L=L),  # hypot(3, 4) = 5.0
+            make_vortex_token(29.5, 0.5, charge=-1, vortex_id="a0", L=L),   # |29.5 - 0.5| = 29; L - 29 = 3.0
+            make_vortex_token(13.5, 14.5, charge=-1, vortex_id="a1", L=L),  # hypot(3, 4) = 5.0
         ]
         for r_max in (3.0, 5.0, math.nextafter(3.0, 0.0)):
             got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)

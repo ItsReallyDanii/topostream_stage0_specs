@@ -14,17 +14,19 @@ import functools
 import json
 import math
 import re
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 
-_CANONICAL_SCHEMA_PATH = (
-    Path(__file__).resolve().parent.parent.parent.parent
-    / "schemas"
-    / "topology_event_stream.schema.json"
-).resolve()
-_SCHEMA_PATH = _CANONICAL_SCHEMA_PATH
+_PACKAGED_SCHEMA = (
+    resources.files("topostream")
+    .joinpath("schemas")
+    .joinpath("topology_event_stream.schema.json")
+)
+_CANONICAL_SCHEMA_PATH = Path(str(_PACKAGED_SCHEMA)).resolve()
+_SCHEMA_PATH: Path = _CANONICAL_SCHEMA_PATH
 
 _SCHEMA_VERSION_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+\Z")
 _TOKEN_TYPES = frozenset(("vortex", "pair", "sweep_delta"))
@@ -41,6 +43,14 @@ _DELTA_TYPES = frozenset(
 _REGIME_LABELS = frozenset(("disordered", "QLRO", "clock_ordered", "unknown"))
 
 _isfinite = math.isfinite
+
+
+def _load_schema(schema_path: Path) -> dict[str, Any]:
+    if schema_path == _CANONICAL_SCHEMA_PATH:
+        with _PACKAGED_SCHEMA.open("r", encoding="utf-8") as f:
+            return json.load(f)
+    with schema_path.open(encoding="utf-8") as f:
+        return json.load(f)
 
 
 def _is_canonical_schema() -> bool:
@@ -217,8 +227,7 @@ def _fast_validate_canonical(token: Any) -> bool:
 
 @functools.cache
 def _get_validator(schema_path: Path) -> Any:
-    with schema_path.open() as f:
-        schema = json.load(f)
+    schema = _load_schema(schema_path)
     validator_cls = jsonschema.validators.validator_for(schema)
     validator_cls.check_schema(schema)
     return validator_cls(schema)

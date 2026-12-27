@@ -18,10 +18,15 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 
 from tests.helpers import make_provenance, make_vortex_token
-from topostream.extract.pairing import minimum_image_distance, pair_vortices
+from topostream.extract.pairing import (
+    minimum_image_distance,
+    pair_vortices,
+    wrap_periodic_coords,
+)
 from topostream.io.schema_validate import validate_token
 
 # ---------------------------------------------------------------------------
@@ -739,16 +744,18 @@ class TestVectorizedParity:
         """Pairs with separation exactly equal to r_max must stay matched (strict >)."""
         L = 32
         prov = make_provenance(L=L)
-        # v0–a0 has exact PBC distance 3.0; v1–a1 has exact PBC distance 5.0 (3-4-5)
+        # v0–a0 has PBC distance 3.0; v1–a1 has PBC distance 5.0 (3-4-5 triangle)
         vortices = [
             make_vortex_token(0.5, 0.5, charge=+1, vortex_id="v0", L=L),
             make_vortex_token(10.5, 10.5, charge=+1, vortex_id="v1", L=L),
         ]
         antivortices = [
-            # |29.5 - 0.5| = 29; L - 29 = 3.0
-            make_vortex_token(29.5, 0.5, charge=-1, vortex_id="a0", L=L),
-            # hypot(3, 4) = 5.0
-            make_vortex_token(13.5, 14.5, charge=-1, vortex_id="a1", L=L),
+            make_vortex_token(
+                29.5, 0.5, charge=-1, vortex_id="a0", L=L
+            ),  # |29.5 - 0.5| = 29; L - 29 = 3.0
+            make_vortex_token(
+                13.5, 14.5, charge=-1, vortex_id="a1", L=L
+            ),  # hypot(3, 4) = 5.0
         ]
         for r_max in (3.0, 5.0, math.nextafter(3.0, 0.0)):
             got = pair_vortices(vortices, antivortices, L, r_max=r_max, provenance=prov)
@@ -803,7 +810,7 @@ class TestSparsePeriodicPairing:
             assert tok["pair"]["separation_r"] <= tok["pair"]["r_max_used"] + 1e-12
 
     def test_sparse_L64_full_matching_parity(self, monkeypatch):
-        """Large sparse L=64 input uses sparse path and matches scalar ref."""
+        """Large sparse L=64 input (n_v*n_a >= 50k) matches scalar ref."""
         import numpy as np
 
         import topostream.extract.pairing as pairing_mod
@@ -856,7 +863,7 @@ class TestSparsePeriodicPairing:
             validate_token(tok)
 
     def test_isolated_defects_trigger_dense_fallback(self, monkeypatch):
-        """Isolated defects beyond r_max cause sparse ValueError -> dense fallback."""
+        """Isolated defects trigger dense fallback with exact parity."""
         import numpy as np
 
         import topostream.extract.pairing as pairing_mod
@@ -917,7 +924,7 @@ class TestSparsePeriodicPairing:
 
     @pytest.mark.parametrize("n_v,n_a", [(260, 220), (220, 260)])
     def test_sparse_unequal_counts_parity(self, n_v: int, n_a: int, monkeypatch):
-        """Unequal defect counts (n_v != n_a) above sparse threshold match ref."""
+        """Unequal counts (n_v != n_a) above sparse threshold match scalar ref."""
         import numpy as np
 
         import topostream.extract.pairing as pairing_mod
@@ -999,7 +1006,7 @@ class TestSparsePeriodicPairing:
 
         vx = rng.integers(0, L, size=n).astype(np.float64) + 0.5
         vy = rng.integers(0, L, size=n).astype(np.float64) + 0.5
-        # First 30 pairs have exact zero separation (r == 0.0); rest have small sep
+        # First 30 pairs have zero separation (r == 0.0); rest have small separation
         ax = vx.copy()
         ay = vy.copy()
         ax[30:] = (vx[30:] + 1.0) % L
@@ -1038,7 +1045,7 @@ class TestSparsePeriodicPairing:
         assert len(zero_seps) >= 30
 
     def test_sparse_exact_rmax_boundary_and_wrapping(self):
-        """Sparse solver includes r == r_max across PBC and excludes nextafter."""
+        """Sparse solver includes r == r_max and excludes nextafter(r_max, 0)."""
         import numpy as np
 
         from topostream.extract.pairing import _pair_vortices_sparse
@@ -1046,7 +1053,7 @@ class TestSparsePeriodicPairing:
         L = 64
         # Pair 0: exact PBC distance 3.0 (0.5 vs 61.5)
         # Pair 1: exact 3-4-5 distance 5.0
-        # Pair 2: exact zero distance with negative-epsilon wrap (-1e-17 -> 0.0)
+        # Pair 2: zero distance with negative-epsilon wrap (-1e-17 -> 0.0)
         vx = np.array([0.5, 10.5, -1e-17], dtype=np.float64)
         vy = np.array([0.5, 10.5, 20.5], dtype=np.float64)
         ax = np.array([61.5, 13.5, 64.0], dtype=np.float64)
@@ -1064,13 +1071,13 @@ class TestSparsePeriodicPairing:
             _pair_vortices_sparse(vx, vy, ax, ay, L, r_max=math.nextafter(5.0, 0.0))
 
     def test_sparse_no_edges_within_rmax_returns_empty(self, monkeypatch):
-        """When no pairs lie within r_max on a large input, sparse returns empty."""
+        """When no pairs lie within r_max on large input, return empty directly."""
         import topostream.extract.pairing as pairing_mod
 
         L = 64
         n = 230  # 52,900 >= 50,000
         prov = make_provenance(L=L, T=2.0)
-        # All vortices at y=0.5, all antivortices at y=10.5 -> min dist = 10.0
+        # All vortices at y=0.5, antivortices at y=10.5 -> min dist = 10.0 > r_max
         vortices = [
             make_vortex_token((i % L) + 0.5, 0.5, +1, vortex_id=f"v{i:03d}", L=L, T=2.0)
             for i in range(n)
@@ -1100,3 +1107,93 @@ class TestSparsePeriodicPairing:
         assert len(got["unmatched_vortex_ids"]) == n
         assert len(got["unmatched_antivortex_ids"]) == n
         assert got["f_paired"] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Direct unit tests for wrap_periodic_coords
+# ---------------------------------------------------------------------------
+
+
+class TestWrapPeriodicCoords:
+    """Direct tests for wrap_periodic_coords covering 1D/2D shapes,
+    IEEE-754 negative-epsilon clamping, exact boundaries, and multi-period wraps.
+    """
+
+    def test_1d_array_preserves_shape_and_does_not_mutate_input(self):
+        L = 64.0
+        coords = np.array([-1e-17, 0.0, 0.5, 64.0, 64.5, -0.5], dtype=np.float64)
+        original = coords.copy()
+
+        wrapped = wrap_periodic_coords(coords, L)
+
+        assert wrapped.shape == coords.shape
+        assert np.array_equal(coords, original)
+        assert np.all(wrapped >= 0.0)
+        assert np.all(wrapped < L)
+        np.testing.assert_allclose(
+            wrapped,
+            np.array([0.0, 0.0, 0.5, 0.0, 0.5, 63.5], dtype=np.float64),
+            atol=1e-12,
+        )
+
+    def test_2d_array_preserves_shape_and_does_not_mutate_input(self):
+        L = 32.0
+        coords = np.array(
+            [
+                [-1e-17, 32.0],
+                [0.0, -0.25],
+                [31.75, 32.25],
+                [64.5, -64.5],
+            ],
+            dtype=np.float64,
+        )
+        original = coords.copy()
+
+        wrapped = wrap_periodic_coords(coords, L)
+
+        assert wrapped.shape == coords.shape
+        assert np.array_equal(coords, original)
+        assert np.all(wrapped >= 0.0)
+        assert np.all(wrapped < L)
+        np.testing.assert_allclose(
+            wrapped,
+            np.array(
+                [
+                    [0.0, 0.0],
+                    [0.0, 31.75],
+                    [31.75, 0.25],
+                    [0.5, 31.5],
+                ],
+                dtype=np.float64,
+            ),
+            atol=1e-12,
+        )
+
+    def test_negative_epsilon_clamps_to_zero(self):
+        """IEEE-754 np.mod(-1e-17, L) == L must be clamped to 0.0."""
+        for L in (8.0, 32.0, 64.0, 128.0):
+            assert np.mod(-1e-17, L) == L
+            wrapped = wrap_periodic_coords(np.array([-1e-17], dtype=np.float64), L)
+            assert wrapped[0] == 0.0
+            assert wrapped[0] < L
+
+    def test_exact_boundaries_zero_and_L(self):
+        L = 16.0
+        coords = np.array([0.0, -0.0, L, -L], dtype=np.float64)
+        wrapped = wrap_periodic_coords(coords, L)
+        np.testing.assert_array_equal(wrapped, np.zeros(4, dtype=np.float64))
+
+    def test_multi_period_wraps(self):
+        L = 16.0
+        coords = np.array(
+            [2.5 * L, -2.5 * L, 3.0 * L + 0.25, -3.0 * L - 0.25, 5.0 * L, -5.0 * L],
+            dtype=np.float64,
+        )
+        wrapped = wrap_periodic_coords(coords, L)
+        assert np.all(wrapped >= 0.0)
+        assert np.all(wrapped < L)
+        np.testing.assert_allclose(
+            wrapped,
+            np.array([8.0, 8.0, 0.25, 15.75, 0.0, 0.0], dtype=np.float64),
+            atol=1e-12,
+        )

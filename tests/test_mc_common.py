@@ -493,7 +493,277 @@ class TestNumbaDiskCache:
 
 
 # ---------------------------------------------------------------------------
-# 7. Metropolis energy sign, single-site transitions & incremental tracking
+# 7. Independent single-site Hamiltonian transition oracle & equilibrium gate
+# ---------------------------------------------------------------------------
+
+
+def _independent_full_hamiltonian(theta: np.ndarray, J: float = 1.0) -> float:
+    """Independent slow reference: H = -J sum_{right, down} cos(theta_i - theta_j)."""
+    L = theta.shape[0]
+    total = 0.0
+    for i in range(L):
+        ip = (i + 1) % L
+        for j in range(L):
+            jp = (j + 1) % L
+            total -= J * math.cos(float(theta[i, j]) - float(theta[i, jp]))
+            total -= J * math.cos(float(theta[i, j]) - float(theta[ip, j]))
+    return total
+
+
+def _replay_xy_oracle_sweep(
+    theta_in: np.ndarray, L: int, T: float, J: float, seed: int, step_size: float
+) -> tuple[np.ndarray, float]:
+    """Replay one XY sweep using independent H_after - H_before Metropolis oracle."""
+    theta = theta_in.copy()
+    rng_state = _make_rng_state(seed)
+    n_sites = L * L
+    order = np.arange(n_sites, dtype=np.int64)
+    for k in range(n_sites - 1, 0, -1):
+        j_idx = int(_xorshift_int(rng_state, k + 1))
+        order[k], order[j_idx] = order[j_idx], order[k]
+
+    for idx in range(n_sites):
+        site = int(order[idx])
+        i, j = site // L, site % L
+        theta_old = float(theta[i, j])
+        r1 = float(_xorshift_uniform(rng_state))
+        dtheta = step_size * (2.0 * r1 - 1.0)
+        theta_new = float(_wrap(theta_old + dtheta))
+
+        h_before = _independent_full_hamiltonian(theta, J)
+        theta[i, j] = theta_new
+        h_after = _independent_full_hamiltonian(theta, J)
+        delta_h = h_after - h_before
+
+        if delta_h < 0.0:
+            accepted = True
+        else:
+            r2 = float(_xorshift_uniform(rng_state))
+            accepted = r2 < math.exp(-delta_h / T)
+        if not accepted:
+            theta[i, j] = theta_old
+
+    return theta, _independent_full_hamiltonian(theta, J)
+
+
+def _replay_clock6_oracle_sweep(
+    state_in: np.ndarray, L: int, T: float, J: float, seed: int, step_size: float
+) -> tuple[np.ndarray, float]:
+    """Replay one Clock6 sweep with independent H_after - H_before oracle."""
+    state = state_in.copy()
+    rng_state = _make_rng_state(seed)
+    n_sites = L * L
+    order = np.arange(n_sites, dtype=np.int64)
+    for k in range(n_sites - 1, 0, -1):
+        j_idx = int(_xorshift_int(rng_state, k + 1))
+        order[k], order[j_idx] = order[j_idx], order[k]
+
+    half_step = math.pi / 6.0
+    for idx in range(n_sites):
+        site = int(order[idx])
+        i, j = site // L, site % L
+        s_old = int(state[i, j])
+        r1 = float(_xorshift_uniform(rng_state))
+        dtheta = step_size * (2.0 * r1 - 1.0)
+        if dtheta > half_step:
+            s_new = (s_old + 1) % 6
+        elif dtheta < -half_step:
+            s_new = (s_old - 1) % 6
+        else:
+            _xorshift_next(rng_state)
+            continue
+
+        h_before = _independent_full_hamiltonian(CLOCK6_ALLOWED_ANGLES[state], J)
+        state[i, j] = np.int8(s_new)
+        h_after = _independent_full_hamiltonian(CLOCK6_ALLOWED_ANGLES[state], J)
+        delta_h = h_after - h_before
+
+        if delta_h < 0.0:
+            accepted = True
+        else:
+            r2 = float(_xorshift_uniform(rng_state))
+            accepted = r2 < math.exp(-delta_h / T)
+        if not accepted:
+            state[i, j] = np.int8(s_old)
+
+    return state, _independent_full_hamiltonian(CLOCK6_ALLOWED_ANGLES[state], J)
+
+
+class TestIndependentHamiltonianOracle:
+    """Independent full-Hamiltonian transition oracle for all three sweep kernels.
+
+    Unlike cross-kernel parity tests, this oracle computes delta_H = H_after - H_before
+    from the full lattice Hamiltonian H = -J sum cos(theta_i - theta_j) and fails
+    immediately if the Metropolis energy sign is inverted in any kernel.
+    """
+
+    def test_controlled_aligned_neighborhood_uphill_and_downhill(self):
+        """4 aligned neighbors at 0, J=T=1: move 0->pi/3 costs +2; reverse costs -2."""
+        L, J, T = 3, 1.0, 1.0
+        aligned = np.zeros((L, L), dtype=np.float64)
+        perturbed = aligned.copy()
+        perturbed[1, 1] = math.pi / 3.0
+
+        h_aligned = _independent_full_hamiltonian(aligned, J)
+        h_perturbed = _independent_full_hamiltonian(perturbed, J)
+        delta_up = h_perturbed - h_aligned
+        delta_down = h_aligned - h_perturbed
+
+        assert delta_up == pytest.approx(2.0, abs=1e-12)
+        assert delta_down == pytest.approx(-2.0, abs=1e-12)
+        assert math.exp(-delta_up / T) == pytest.approx(math.exp(-2.0), abs=1e-12)
+        assert 0.10 < math.exp(-delta_up / T) < 0.50
+
+        # Wraparound consistency: -pi and +pi have identical energy
+        wrapped = aligned.copy()
+        wrapped[1, 1] = -math.pi
+        wrapped_pos = aligned.copy()
+        wrapped_pos[1, 1] = math.pi
+        assert _independent_full_hamiltonian(wrapped, J) == pytest.approx(
+            _independent_full_hamiltonian(wrapped_pos, J), abs=1e-12
+        )
+
+    @pytest.mark.parametrize("J", [0.5, 1.0, 2.0])
+    @pytest.mark.parametrize("T", [0.3, 1.0, 2.0])
+    def test_xy_kernels_match_independent_hamiltonian_oracle(self, J: float, T: float):
+        """_metropolis_sweep_core and _run_xy_sweeps match H_after - H_before replay."""
+        L, seed = 3, 42
+        rng = np.random.default_rng(seed)
+        theta0 = rng.uniform(-math.pi, math.pi, size=(L, L)).astype(np.float64)
+
+        theta_ref, h_ref = _replay_xy_oracle_sweep(theta0, L, T, J, seed, _STEP_SIZE)
+
+        # 1. _metropolis_sweep_core
+        theta_core = theta0.copy()
+        e_core = _metropolis_sweep_core(
+            theta_core, L, T, J, _make_rng_state(seed), _STEP_SIZE
+        )
+        np.testing.assert_allclose(theta_core, theta_ref, atol=1e-12, rtol=0.0)
+        assert e_core == pytest.approx(h_ref / (L * L), abs=1e-12)
+
+        # 2. _run_xy_sweeps (track_energy=True and False)
+        for track in (True, False):
+            theta_xy = theta0.copy()
+            cos_t = np.cos(theta_xy)
+            sin_t = np.sin(theta_xy)
+            order = np.empty(L * L, dtype=np.int64)
+            e0 = _total_energy(cos_t, sin_t, L, J) if track else 0.0
+            e_out = np.empty(1 if track else 0, dtype=np.float64)
+            e_final = _run_xy_sweeps(
+                theta_xy,
+                cos_t,
+                sin_t,
+                order,
+                L,
+                T,
+                J,
+                _make_rng_state(seed),
+                _STEP_SIZE,
+                1,
+                track,
+                e0,
+                e_out,
+            )
+            np.testing.assert_allclose(theta_xy, theta_ref, atol=1e-12, rtol=0.0)
+            if track:
+                assert e_final == pytest.approx(h_ref, abs=1e-12)
+                assert e_out[0] == pytest.approx(h_ref / (L * L), abs=1e-12)
+
+    @pytest.mark.parametrize("J", [0.5, 1.0, 2.0])
+    @pytest.mark.parametrize("T", [0.3, 1.0, 2.0])
+    def test_clock6_int_kernel_matches_independent_hamiltonian_oracle(
+        self, J: float, T: float
+    ):
+        """_metropolis_sweep_clock6_int matches H_after - H_before replay."""
+        L, seed = 3, 42
+        rng = np.random.default_rng(seed)
+        state0 = rng.integers(0, 6, size=(L, L), dtype=np.int8)
+
+        state_ref, h_ref = _replay_clock6_oracle_sweep(
+            state0, L, T, J, seed, _STEP_SIZE
+        )
+
+        for track in (True, False):
+            state_prod = state0.copy()
+            order = np.empty(L * L, dtype=np.int64)
+            e0 = _total_energy_int(state_prod, L, J) if track else 0.0
+            e_final = _metropolis_sweep_clock6_int(
+                state_prod,
+                L,
+                T,
+                J,
+                _make_rng_state(seed),
+                _STEP_SIZE,
+                order,
+                track,
+                e0,
+            )
+            np.testing.assert_array_equal(state_prod, state_ref)
+            if track:
+                assert e_final == pytest.approx(h_ref, abs=1e-12)
+
+    def test_clock6_exhaustive_15552_transitions_match_full_hamiltonian(self):
+        """Exhaust all 6^4 neighborhoods x 6 states x 2 moves (15,552 cases)."""
+        from topostream.simulate._mc_common import _COS_TABLE
+
+        J = 1.0
+        n_total = 0
+        n_ties = 0
+        max_err = 0.0
+
+        for n0 in range(6):
+            for n1 in range(6):
+                for n2 in range(6):
+                    for n3 in range(6):
+                        nbrs = (n0, n1, n2, n3)
+                        for s_old in range(6):
+                            for delta_s in (-1, +1):
+                                s_new = (s_old + delta_s) % 6
+                                n_total += 1
+                                # Independent neighborhood dH = H_after - H_before
+                                h_before = -J * sum(
+                                    math.cos(
+                                        CLOCK6_ALLOWED_ANGLES[s_old]
+                                        - CLOCK6_ALLOWED_ANGLES[nk]
+                                    )
+                                    for nk in nbrs
+                                )
+                                h_after = -J * sum(
+                                    math.cos(
+                                        CLOCK6_ALLOWED_ANGLES[s_new]
+                                        - CLOCK6_ALLOWED_ANGLES[nk]
+                                    )
+                                    for nk in nbrs
+                                )
+                                delta_h_ref = h_after - h_before
+                                if abs(delta_h_ref) < 1e-10:
+                                    n_ties += 1
+                                # Kernel formula used in _metropolis_sweep_clock6_int
+                                dE_kernel = sum(
+                                    _COS_TABLE[s_new, nk] - _COS_TABLE[s_old, nk]
+                                    for nk in nbrs
+                                ) * (-J)
+                                err = abs(dE_kernel - delta_h_ref)
+                                if err > max_err:
+                                    max_err = err
+
+        assert n_total == 15552
+        assert n_ties == 2376
+        assert max_err < 1e-12
+
+    def test_equilibrium_gate_passes_on_verified_samplers(self):
+        """Shared verify_equilibrium_gate() passes on corrected kernels."""
+        from topostream.simulate.equilibrium_gate import verify_equilibrium_gate
+
+        gate = verify_equilibrium_gate()
+        assert gate["passed"] is True
+        assert gate["checks"]["single_site_hamiltonian_oracle"]["passed"] is True
+        assert gate["checks"]["ferromagnetic_equilibrium_ordering"]["passed"] is True
+        assert isinstance(gate["source_commit"], str) and len(gate["source_commit"]) > 0
+
+
+# ---------------------------------------------------------------------------
+# 8. Metropolis energy sign, single-site transitions & incremental tracking
 # ---------------------------------------------------------------------------
 
 

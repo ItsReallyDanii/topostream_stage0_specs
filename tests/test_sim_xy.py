@@ -39,17 +39,6 @@ from topostream.simulate.xy_numba import (
 )
 
 # ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _mean_abs_cos(theta: np.ndarray) -> float:
-    """Mean |cos θ| over all sites — simple order proxy.
-    ≈ 1 for aligned configs, ≈ 2/π ≈ 0.637 for uniform random."""
-    return float(np.mean(np.abs(np.cos(theta))))
-
-
-# ---------------------------------------------------------------------------
 # 1. init_config
 # ---------------------------------------------------------------------------
 
@@ -196,49 +185,152 @@ class TestDeterminism:
 
 
 class TestPhysicalSanity:
-    """Handoff gate: low-T ordered, high-T disordered, Υ ordering."""
+    """Handoff gate: low-T ferromagnetic order, high-T disorder, Υ ordering."""
 
     def test_cold_stays_ordered(self):
-        """T=0.1: nearly ordered → mean |cos θ| > 0.9.
+        """T=0.1: ferromagnetic order (signed bond alignment, magnetization, Υ > 0).
 
-        We use a short chain since at low T the spins barely move.
+        Replaces the sign-blind mean(|cos θ|) check which passed on an
+        antiferromagnetic checkerboard.
         """
-        result = run_xy(L=8, T=0.1, N_equil=100, N_meas=200, N_thin=50, seed=42)
-        # Check last config
-        order = _mean_abs_cos(result["configs"][-1])
-        assert order > 0.9, f"Cold config: mean |cos θ| = {order:.3f}, expected > 0.9"
+        result = run_xy(L=8, T=0.1, N_equil=200, N_meas=200, N_thin=50, seed=42)
+        cfg = result["configs"][-1]
+        # Signed nearest-neighbor bond alignment:
+        # <cos(θ_i - θ_j)> ≈ +1 (ferromagnet), -1 (antiferromagnet)
+        bond_cos = -reference_bond_energy_per_spin(cfg, J=1.0) / 2.0
+        # Global-rotation-invariant ferromagnetic vector magnetization |<exp(iθ)>|
+        vec_mag = float(abs(np.mean(np.exp(1j * cfg))))
+        assert bond_cos > 0.9, (
+            f"Cold config: mean nearest-neighbor cos(Δθ) = {bond_cos:.4f}, "
+            "expected > 0.9"
+        )
+        assert vec_mag > 0.85, (
+            f"Cold config: ferromagnetic |<exp(iθ)>| = {vec_mag:.4f}, expected > 0.85"
+        )
+        assert result["helicity"] > 0.5, (
+            f"Cold config: helicity Υ = {result['helicity']:.4f}, expected > 0.5"
+        )
 
     def test_hot_is_disordered(self):
-        """T=2.0: disordered → mean |cos θ| < 0.3.
-
-        For iid uniform angles, mean |cos θ| = 2/π ≈ 0.637.
-        After many sweeps at T=2.0 (well above BKT), fluctuations are
-        large and we should see substantial cancellation.  Using a very
-        short equilibration since T=2.0 thermalises fast.
-
-        Note: mean |cos θ| is averaged over sites for ONE config.
-        At high T, each θ is ~uniform → E[|cos θ|] = 2/π ≈ 0.637.
-        The spec says < 0.3 which requires SPIN cancellation, not angle
-        averaging.  Let's interpret "mean |cos θ|" as the MAGNETISATION
-        magnitude |⟨cos θ⟩| (vector average), not the scalar average.
-        """
+        """T=2.0: disordered → |⟨cos θ⟩| < 0.3."""
         result = run_xy(L=16, T=2.0, N_equil=200, N_meas=200, N_thin=50, seed=42)
         cfg = result["configs"][-1]
-        # Magnetisation: |mean(cos θ)| ≈ 0 for disordered
         mag = abs(float(np.mean(np.cos(cfg))))
         assert mag < 0.3, f"Hot config: |⟨cos θ⟩| = {mag:.3f}, expected < 0.3"
 
     def test_helicity_cold_exceeds_hot(self):
-        """Υ(T=0.6) > Υ(T=1.2) on L=16.
-
-        Using L=16 instead of 32 for speed; the ordering should hold.
-        """
+        """Υ(T=0.6) > Υ(T=1.2) on L=16 and Υ(T=0.6) > 0."""
         r_cold = run_xy(L=16, T=0.6, N_equil=500, N_meas=500, N_thin=50, seed=42)
         r_hot = run_xy(L=16, T=1.2, N_equil=500, N_meas=500, N_thin=50, seed=42)
+        assert r_cold["helicity"] > 0.5, (
+            f"Υ(T=0.6)={r_cold['helicity']:.4f} should be strongly positive (> 0.5)"
+        )
         assert r_cold["helicity"] > r_hot["helicity"], (
             f"Υ(T=0.6)={r_cold['helicity']:.4f} should exceed "
             f"Υ(T=1.2)={r_hot['helicity']:.4f}"
         )
+
+
+# ---------------------------------------------------------------------------
+# 5b. Independent XY von Mises heat-bath equilibrium oracle
+# ---------------------------------------------------------------------------
+
+
+def _independent_xy_von_mises_heatbath(
+    L: int,
+    T: float,
+    J: float = 1.0,
+    n_equil: int = 200,
+    n_meas: int = 400,
+    n_thin: int = 20,
+    seed: int = 101,
+) -> tuple[float, float]:
+    """Independent continuous-XY heat-bath sampler using conditional von Mises draws."""
+    from topostream.metrics.helicity import compute_helicity_ensemble
+
+    rng = np.random.default_rng(seed)
+    theta = rng.uniform(-math.pi, math.pi, size=(L, L)).astype(np.float64)
+    energies: list[float] = []
+    configs: list[np.ndarray] = []
+
+    for sw in range(n_equil + n_meas):
+        for i in range(L):
+            ip = (i + 1) % L
+            im = (i - 1) % L
+            for j in range(L):
+                jp = (j + 1) % L
+                jm = (j - 1) % L
+                sc = (
+                    math.cos(theta[ip, j])
+                    + math.cos(theta[im, j])
+                    + math.cos(theta[i, jp])
+                    + math.cos(theta[i, jm])
+                )
+                ss = (
+                    math.sin(theta[ip, j])
+                    + math.sin(theta[im, j])
+                    + math.sin(theta[i, jp])
+                    + math.sin(theta[i, jm])
+                )
+                r_vec = math.hypot(sc, ss)
+                if r_vec < 1e-12:
+                    theta[i, j] = float(rng.uniform(-math.pi, math.pi))
+                else:
+                    mu = math.atan2(ss, sc)
+                    kappa = J * r_vec / T
+                    val = float(rng.vonmises(mu, kappa))
+                    theta[i, j] = math.atan2(math.sin(val), math.cos(val))
+
+        if sw >= n_equil:
+            energies.append(reference_bond_energy_per_spin(theta, J=J))
+            if (sw - n_equil) % n_thin == 0:
+                configs.append(theta.copy())
+
+    upsilon, _ = compute_helicity_ensemble(configs, T, J)
+    return float(np.mean(energies)), float(upsilon)
+
+
+class TestXYVonMisesHeatBathOracle:
+    """Compare run_xy against an independent von Mises heat-bath sampler on L=8."""
+
+    @pytest.mark.parametrize("T", [0.9, 1.5])
+    def test_run_xy_matches_von_mises_heatbath_equilibrium(self, T: float):
+        """Mean energy per spin (and low-T helicity) match independent heat-bath."""
+        hb_seeds = (101, 102, 103)
+        mc_seeds = (42, 43, 44, 45)
+
+        hb_energies, hb_upsilons = [], []
+        for s in hb_seeds:
+            e_hb, u_hb = _independent_xy_von_mises_heatbath(
+                L=8, T=T, J=1.0, n_equil=150, n_meas=300, n_thin=20, seed=s
+            )
+            hb_energies.append(e_hb)
+            hb_upsilons.append(u_hb)
+
+        mc_energies, mc_upsilons = [], []
+        for s in mc_seeds:
+            res = run_xy(L=8, T=T, J=1.0, N_equil=600, N_meas=1200, N_thin=30, seed=s)
+            mc_energies.append(float(np.mean(res["energy_per_spin"])))
+            mc_upsilons.append(float(res["helicity"]))
+
+        mean_e_hb = float(np.mean(hb_energies))
+        mean_e_mc = float(np.mean(mc_energies))
+        assert abs(mean_e_mc - mean_e_hb) < 0.06, (
+            f"L=8 XY T={T}: MC <E>/N={mean_e_mc:.4f} disagrees with "
+            f"von Mises heat-bath <E>/N={mean_e_hb:.4f}"
+        )
+        assert mean_e_mc < 0.0, f"L=8 XY T={T}: ferromagnetic energy must be negative"
+
+        if T == 0.9:
+            mean_u_hb = float(np.mean(hb_upsilons))
+            mean_u_mc = float(np.mean(mc_upsilons))
+            assert mean_u_mc > 0.4, (
+                f"L=8 XY T=0.9: helicity {mean_u_mc:.4f} not ferromagnetic"
+            )
+            assert abs(mean_u_mc - mean_u_hb) < 0.12, (
+                f"L=8 XY T=0.9: MC Υ={mean_u_mc:.4f} disagrees with "
+                f"von Mises heat-bath Υ={mean_u_hb:.4f}"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +402,7 @@ class TestCachedTrigEquivalenceAndRegression:
             )
 
     def test_matches_baseline_metropolis_sweep_trajectory(self):
-        """Batched cached-trig run_xy matches _metropolis_sweep baseline."""
+        """Batched cached-trig run_xy matches single-sweep _metropolis_sweep."""
         L, T, J = 16, 0.9, 1.0
         N_equil, N_meas, N_thin, seed = 40, 120, 15, 42
 
@@ -397,7 +489,7 @@ class TestCachedTrigEquivalenceAndRegression:
         rng_ref = _make_rng_state(seed)
         for _ in range(N_equil):
             _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
-        for _ in range(N_meas):
+        for _sweep_idx in range(N_meas):
             _metropolis_sweep(theta_ref, L, T, J, rng_ref, _STEP_SIZE)
         t_base = time.perf_counter() - t0
 

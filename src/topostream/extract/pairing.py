@@ -196,6 +196,17 @@ def minimum_image_distance(
     return math.sqrt(rx * rx + ry * ry)
 
 
+def wrap_periodic_coords(coords: np.ndarray, L: float) -> np.ndarray:
+    """Wrap coordinates into [0, L) for periodic cKDTree queries.
+
+    Clamps values >= L to 0.0 to guard against IEEE-754 rounding of tiny
+    negative values (e.g. ``np.mod(-1e-17, L) == L``).
+    """
+    wrapped = np.mod(coords, L)
+    wrapped[wrapped >= L] = 0.0
+    return wrapped
+
+
 def extract_and_pair_tokens(
     theta: np.ndarray,
     provenance: dict[str, Any],
@@ -279,14 +290,10 @@ def _pair_vortices_sparse(
     exists within ``r_max`` so the caller can fall back to ``_pair_vortices_dense``.
     """
     box = float(L)
-    vx_mod = np.mod(vx, box)
-    vx_mod[vx_mod >= box] = 0.0
-    vy_mod = np.mod(vy, box)
-    vy_mod[vy_mod >= box] = 0.0
-    ax_mod = np.mod(ax, box)
-    ax_mod[ax_mod >= box] = 0.0
-    ay_mod = np.mod(ay, box)
-    ay_mod[ay_mod >= box] = 0.0
+    vx_mod = wrap_periodic_coords(vx, box)
+    vy_mod = wrap_periodic_coords(vy, box)
+    ax_mod = wrap_periodic_coords(ax, box)
+    ay_mod = wrap_periodic_coords(ay, box)
 
     v_coords = np.column_stack((vx_mod, vy_mod))
     a_coords = np.column_stack((ax_mod, ay_mod))

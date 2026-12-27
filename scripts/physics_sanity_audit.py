@@ -193,9 +193,51 @@ def _print_table(model: str, rows: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Hard physics invariant checks
+# ---------------------------------------------------------------------------
+def evaluate_audit_checks(
+    model: str, data: list[dict[str, Any]],
+) -> list[tuple[str, bool]]:
+    """Evaluate hard physics invariants for one model's audit rows.
+
+    Returns a list of ``(label, passed)`` tuples. Fails when:
+      - Any energy is non-finite.
+      - Low-T helicity (T=0.3 or T=0.6) is non-positive.
+      - XY helicity ordering ``Upsilon(0.6) > Upsilon(1.2)`` fails.
+      - Vortex density ordering ``rho(2.0) > rho(0.3)`` fails.
+    """
+    checks: list[tuple[str, bool]] = []
+
+    # 1. No NaN / inf in energies
+    all_ok = all(math.isfinite(r["mean_energy_per_spin"]) for r in data)
+    checks.append((f"{model}: energies finite", all_ok))
+
+    # 2. Low-T helicity must be strictly positive (ferromagnetic)
+    h03 = next(r["helicity"] for r in data if abs(r["T"] - 0.3) < 0.01)
+    h06 = next(r["helicity"] for r in data if abs(r["T"] - 0.6) < 0.01)
+    checks.append((f"{model}: Υ(0.3)={h03:.4f} > 0", h03 > 0.0))
+    checks.append((f"{model}: Υ(0.6)={h06:.4f} > 0", h06 > 0.0))
+
+    # 3. Υ(T=0.6) > Υ(T=1.2) for XY
+    if model == "XY":
+        h12 = next(r["helicity"] for r in data if abs(r["T"] - 1.2) < 0.01)
+        checks.append((f"XY: Υ(0.6)={h06:.4f} > Υ(1.2)={h12:.4f}", h06 > h12))
+
+    # 4. Hard gate: ρ(2.0) > ρ(0.3)
+    rho_hi = next(r["vortex_density_rho"] for r in data if abs(r["T"] - 2.0) < 0.01)
+    rho_lo = next(r["vortex_density_rho"] for r in data if abs(r["T"] - 0.3) < 0.01)
+    checks.append((
+        f"{model}: ρ(2.0)={rho_hi:.5f} > ρ(0.3)={rho_lo:.5f}",
+        rho_hi > rho_lo,
+    ))
+
+    return checks
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-def main() -> None:
+def main() -> int:
     out_dir = Path("results/diagnostics")
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -209,32 +251,21 @@ def main() -> None:
             json.dump(rows, f, indent=2, default=json_default)
         print(f"\nSaved: {out_file}")
 
-    # --- Quick inline assertions (print PASS / WARN, never crash) ---
+    # --- Hard inline assertions (exit nonzero on any failure) ---
     print("\n--- Inline checks ---")
+    any_failed = False
 
     for model in ("XY", "clock6"):
         path = out_dir / f"physics_sanity_{model}.json"
         with path.open() as f:
             data = json.load(f)
 
-        # 1. No NaN / inf in energies
-        all_ok = all(math.isfinite(r["mean_energy_per_spin"]) for r in data)
-        _report(f"{model}: energies finite", all_ok)
+        for label, ok in evaluate_audit_checks(model, data):
+            _report(label, ok)
+            if not ok:
+                any_failed = True
 
-        # 2. Υ(T=0.6) > Υ(T=1.2) for XY
-        if model == "XY":
-            h06 = next(r["helicity"] for r in data if abs(r["T"] - 0.6) < 0.01)
-            h12 = next(r["helicity"] for r in data if abs(r["T"] - 1.2) < 0.01)
-            _report(f"XY: Υ(0.6)={h06:.4f} > Υ(1.2)={h12:.4f}", h06 > h12)
-
-        # 3. ρ(2.0) > ρ(0.3) — or WARN if frozen
-        rho_hi = next(r["vortex_density_rho"] for r in data if abs(r["T"] - 2.0) < 0.01)
-        rho_lo = next(r["vortex_density_rho"] for r in data if abs(r["T"] - 0.3) < 0.01)
-        if rho_hi > rho_lo:
-            _report(f"{model}: ρ(2.0)={rho_hi:.5f} > ρ(0.3)={rho_lo:.5f}", True)
-        else:
-            print(f"  WARN  {model}: ρ(2.0)={rho_hi:.5f} ≤ ρ(0.3)={rho_lo:.5f} "
-                  "(model may be frozen/trapped at low T)")
+    return 1 if any_failed else 0
 
 
 def _report(label: str, ok: bool) -> None:
@@ -315,5 +346,8 @@ def _run_map_mode_diagnostics() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    exit_code = main()
     _run_map_mode_diagnostics()
+    sys.exit(exit_code)

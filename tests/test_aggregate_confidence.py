@@ -340,7 +340,7 @@ class TestGlobalDetectionStability:
         assert summary["global_detection_stability"] == 1.0
 
     def test_high_variance(self):
-        """Counts [0, 0, 0, 4] -> μ=1, σ=sqrt(3) ≈ 1.732 -> stability = 0."""
+        """Counts=[0,0,0,4] → μ=1, σ=sqrt(3) ≈ 1.732 → stability=clip(1-σ,0,1)=0."""
         seeds_dict = {
             42: [],
             43: [],
@@ -934,8 +934,7 @@ class TestCKDTreeParityAndEdgeCases:
         # Two clusters of charge +1 equidistant from (4.0, 4.0):
         # Cluster 0 at (3.0, 4.0) (dist 1.0, conf 0.25) — appears first, must win.
         # Cluster 1 at (5.0, 4.0) (dist 1.0, conf 0.75)
-        # Also test a periodic wrap equidistant tie:
-        # (0.0, 8.0) vs (15.0, 8.0) and (1.0, 8.0).
+        # Periodic wrap equidistant tie: (0.0, 8.0) vs (15.0, 8.0) and (1.0, 8.0).
         consensus = [
             {
                 "x": 3.0,
@@ -1019,7 +1018,7 @@ class TestCKDTreeParityAndEdgeCases:
             assert actual == [0.25, 0.50, 0.60, 0.0]
 
     def test_zero_match_tolerance_and_empty_charge_group(self):
-        """Zero match_tolerance matches identical positions; empty groups work."""
+        """match_tolerance == 0.0 matches identical positions; empty groups work."""
         L = 16
         seeds_dict = {
             42: [
@@ -1151,7 +1150,7 @@ class TestPathTraversalProtection:
     """Reject untrusted provenance.model values and enforce directory containment."""
 
     def test_rejects_traversal_model_with_prefix_subdir(self, tmp_path: Path):
-        """Reproduces CWE-22 payload: '/../../escaped_canary' with aggregate_/."""
+        """Reproduces CWE-22 payload: model='/../../escaped_canary' + aggregate_/."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         (results_dir / "aggregate_").mkdir()
@@ -1191,7 +1190,7 @@ class TestPathTraversalProtection:
     def test_aggregate_results_dir_rejects_invalid_models(
         self, tmp_path: Path, bad_model
     ):
-        """All invalid, empty, or traversal model values raise ValueError."""
+        """Invalid, non-string, empty, or traversal model values raise ValueError."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
 
@@ -1230,7 +1229,7 @@ class TestPathTraversalProtection:
         assert not list(tmp_path.glob("escaped_canary*"))
 
     def test_rejects_symlink_escape_for_aggregate_output(self, tmp_path: Path):
-        """Symlink in results_dir pointing outside must be rejected before write."""
+        """Symlink inside results_dir pointing outside is rejected before writing."""
         results_dir = tmp_path / "results"
         results_dir.mkdir()
         outside_target = tmp_path / "outside.json"
@@ -1247,7 +1246,7 @@ class TestPathTraversalProtection:
         assert not outside_target.exists()
 
     def test_rejects_symlink_escape_for_token_src_and_dst(self, tmp_path: Path):
-        """Symlinks at src_file or dst_file outside results_dir must be rejected."""
+        """Symlinks at src_file or dst_file pointing outside must be rejected."""
         from topostream.aggregate.confidence import _update_token_files
 
         results_dir = tmp_path / "results"
@@ -1295,7 +1294,7 @@ class TestPathTraversalProtection:
     def test_cli_aggregate_rejects_traversal_without_creating_canary(
         self, tmp_path: Path
     ):
-        """CLI `topostream.cli aggregate` fails safely on traversal payload."""
+        """CLI `python -m topostream.cli aggregate` rejects traversal payload."""
         import subprocess
         import sys
 
@@ -1328,3 +1327,228 @@ class TestPathTraversalProtection:
         )
         assert proc.returncode != 0
         assert not (tmp_path / "escaped_canary_16x16_T1.0000.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# Tests: Single-pass token caching, buffered JSON parity, and fast validation
+# ---------------------------------------------------------------------------
+
+
+class TestSinglePassCachingAndFastValidation:
+    """Verify one-pass parsing, SHA-256 output parity, and fast model validation."""
+
+    def test_aggregate_results_dir_single_pass_json_loads_and_sha256_parity(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """aggregate_results_dir parses each line once and matches baseline SHA-256."""
+        import hashlib
+
+        import topostream.aggregate.confidence as conf_mod
+        from topostream.io.json_utils import json_default
+
+        L = 16
+        conditions = [("XY", L, 0.8), ("clock6", L, 1.0)]
+        seeds = [42, 43, 44, 45]
+
+        cached_dir = tmp_path / "cached_run"
+        baseline_dir = tmp_path / "baseline_run"
+        cached_dir.mkdir()
+        baseline_dir.mkdir()
+
+        total_input_lines = 0
+        seed_tokens_by_cond: dict[tuple[str, int, float], dict[int, list[dict]]] = {}
+
+        for model, size, temp in conditions:
+            cond_key = (model, size, temp)
+            seed_tokens_by_cond[cond_key] = {}
+            for seed in seeds:
+                prov = make_provenance(model=model, L=size, T=temp, seed=seed)
+                v1 = make_vortex_token(
+                    5.5, 5.5, +1, seed=seed, model=model, L=size, T=temp
+                )
+                v2 = make_vortex_token(
+                    10.5, 10.5, -1, seed=seed, model=model, L=size, T=temp
+                )
+                pair_tok = {
+                    "schema_version": "1.1.0",
+                    "token_type": "pair",
+                    "provenance": prov,
+                    "pair": {
+                        "pair_id": "pair_v_p_r005_c005_v_m_r010_c010",
+                        "vortex_id": "v_p_r005_c005",
+                        "antivortex_id": "v_m_r010_c010",
+                        "separation_r": 5.0,
+                        "r_max_used": 4.0,
+                    },
+                }
+                toks = [v1, v2, pair_tok] if seed != 45 else [v1, pair_tok]
+                seed_tokens_by_cond[cond_key][seed] = [
+                    t for t in toks if t["token_type"] == "vortex"
+                ]
+
+                fname = f"tokens_{model}_{size}x{size}_T{temp:.4f}_seed{seed:04d}.jsonl"
+                raw_content = "".join(json.dumps(t) + "\n" for t in toks)
+                (cached_dir / fname).write_text(raw_content)
+                (baseline_dir / fname).write_text(raw_content)
+                total_input_lines += len(toks)
+
+        # Count json.loads calls during aggregate_results_dir.
+        real_loads = json.loads
+        loads_count = 0
+
+        def counting_loads(*args, **kwargs):
+            nonlocal loads_count
+            loads_count += 1
+            return real_loads(*args, **kwargs)
+
+        monkeypatch.setattr(conf_mod.json, "loads", counting_loads)
+        results = aggregate_results_dir(cached_dir)
+        monkeypatch.undo()
+
+        assert loads_count == total_input_lines
+
+        # Generate baseline artifacts using unbuffered json.dump and disk-fallback
+        # _update_token_files(parsed_tokens_by_file=None) for SHA-256 comparison.
+        for cond_key, seeds_dict in sorted(seed_tokens_by_cond.items()):
+            model, size, temp = cond_key
+            summary = compute_condition_aggregate(
+                seeds_dict,
+                model=model,
+                L=size,
+                T=temp,
+            )
+            baseline_agg = (
+                baseline_dir / f"aggregate_{model}_{size}x{size}_T{temp:.4f}.json"
+            )
+            with baseline_agg.open("w") as f:
+                json.dump(summary, f, indent=2, default=json_default)
+
+            conf_mod._update_token_files(baseline_dir, cond_key, summary, seeds_dict)
+
+            # Verify aggregate_*.json byte parity.
+            cached_agg = cached_dir / baseline_agg.name
+            assert (
+                hashlib.sha256(cached_agg.read_bytes()).hexdigest()
+                == hashlib.sha256(baseline_agg.read_bytes()).hexdigest()
+            )
+
+            # Verify every tokens_aggregated_*.jsonl byte parity and json.dumps lines.
+            for seed in seeds:
+                agg_tok_name = (
+                    f"tokens_aggregated_{model}_{size}x{size}_"
+                    f"T{temp:.4f}_seed{seed:04d}.jsonl"
+                )
+                cached_bytes = (cached_dir / agg_tok_name).read_bytes()
+                baseline_bytes = (baseline_dir / agg_tok_name).read_bytes()
+                assert (
+                    hashlib.sha256(cached_bytes).hexdigest()
+                    == hashlib.sha256(baseline_bytes).hexdigest()
+                )
+
+                # Also verify per-line json.dumps(..., default=json_default) + "\n".
+                parsed_lines = [
+                    json.loads(line) for line in cached_bytes.decode().splitlines()
+                ]
+                expected_bytes = "".join(
+                    json.dumps(t, default=json_default) + "\n" for t in parsed_lines
+                ).encode()
+                assert (
+                    hashlib.sha256(cached_bytes).hexdigest()
+                    == hashlib.sha256(expected_bytes).hexdigest()
+                )
+
+        assert len(results) == len(conditions)
+
+    def test_update_token_files_pops_cache_and_falls_back_to_disk(self, tmp_path: Path):
+        """_update_token_files pops used cache entries and reads disk on cache miss."""
+        from topostream.aggregate.confidence import _update_token_files
+
+        L, T, model = 16, 0.9, "XY"
+        tok42 = make_vortex_token(5.5, 5.5, +1, seed=42, model=model, L=L, T=T)
+        tok43 = make_vortex_token(5.5, 5.5, +1, seed=43, model=model, L=L, T=T)
+        seeds_dict = {42: [tok42], 43: [tok43]}
+        _write_seed_files(tmp_path, seeds_dict, model=model, L=L, T=T)
+        summary = compute_condition_aggregate(seeds_dict, model=model, L=L, T=T)
+
+        f42 = (tmp_path / f"tokens_{model}_{L}x{L}_T{T:.4f}_seed0042.jsonl").resolve()
+        # Only seed 42 is cached; seed 43 must fall back to disk.
+        cache: dict[Path, list[dict]] = {f42: [json.loads(json.dumps(tok42))]}
+
+        _update_token_files(
+            tmp_path,
+            (model, L, T),
+            summary,
+            seeds_dict,
+            parsed_tokens_by_file=cache,
+        )
+
+        # Cached entry for seed 42 was popped to release memory.
+        assert f42 not in cache
+        assert cache == {}
+
+        # Both aggregated files exist and have updated confidence = 1.0.
+        for seed in (42, 43):
+            out = (
+                tmp_path
+                / f"tokens_aggregated_{model}_{L}x{L}_T{T:.4f}_seed{seed:04d}.jsonl"
+            )
+            assert out.exists()
+            toks = [
+                json.loads(line)
+                for line in out.read_text().splitlines()
+                if line.strip()
+            ]
+            assert len(toks) == 1
+            assert toks[0]["vortex"]["confidence"] == 1.0
+
+    def test_validate_model_name_fast_path_and_rejections(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """_validate_model_name bypasses Path/splitdrive for allowed models."""
+        import topostream.aggregate.confidence as conf_mod
+        from topostream.aggregate.confidence import _validate_model_name
+
+        # 1. Allowed models must not invoke Path() or os.path.splitdrive().
+        def fail_path(*args, **kwargs):
+            raise AssertionError("Path() should not be called for allowed models")
+
+        def fail_splitdrive(*args, **kwargs):
+            raise AssertionError(
+                "os.path.splitdrive() should not be called for allowed models"
+            )
+
+        monkeypatch.setattr(conf_mod, "Path", fail_path)
+        monkeypatch.setattr(conf_mod.os.path, "splitdrive", fail_splitdrive)
+
+        for valid_model in ("XY", "clock6", "map_mode"):
+            assert _validate_model_name(valid_model) == valid_model
+
+        monkeypatch.undo()
+
+        # 2. Empty and non-string inputs raise the non-empty string ValueError.
+        for bad_type in ("", None, 123, ["XY"]):
+            with pytest.raises(ValueError, match="expected non-empty string"):
+                _validate_model_name(bad_type)
+
+        # 3. Traversal, separator, drive, and null-byte inputs raise ValueError.
+        for traversal in (
+            "/../../escaped_canary",
+            "../escape",
+            "..\\escape",
+            "XY/../../escape",
+            "C:XY",
+            "XY\x00evil",
+            "..",
+        ):
+            with pytest.raises(
+                ValueError,
+                match="path traversal or separator characters are not allowed",
+            ):
+                _validate_model_name(traversal)
+
+        # 4. Unknown non-traversal model names raise the unsupported model ValueError.
+        with pytest.raises(ValueError, match=r"Unsupported provenance\.model"):
+            _validate_model_name("unknown_model")

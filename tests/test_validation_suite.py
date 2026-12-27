@@ -24,38 +24,21 @@ the single entry point requested by the user for the gate.
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 
-import jsonschema
 import numpy as np
 import pytest
 
 from topostream.simulate.xy_numba import run_xy
 from topostream.extract.vortices import extract_vortices
 from topostream.extract.pairing import pair_vortices
-
-# ---------------------------------------------------------------------------
-# Schema
-# ---------------------------------------------------------------------------
-
-SCHEMA_PATH = (
-    Path(__file__).parent.parent / "schemas" / "topology_event_stream.schema.json"
+from topostream.io.schema_validate import validate_token
+from tests.helpers import (
+    cold_xy_config,
+    make_provenance,
+    make_single_vortex_field,
+    make_vortex_token,
 )
-with SCHEMA_PATH.open() as _f:
-    _SCHEMA = json.load(_f)
-
-
-def _validate(token: dict) -> None:
-    jsonschema.validate(token, _SCHEMA)
-
-
-def _prov(L: int = 32, T: float = 0.5, seed: int = 42, sweep_index: int = 0) -> dict:
-    return {
-        "model": "XY", "L": L, "T": T, "seed": seed,
-        "sweep_index": sweep_index, "schema_version": "1.1.0",
-    }
 
 
 # ===================================================================
@@ -65,23 +48,11 @@ def _prov(L: int = 32, T: float = 0.5, seed: int = 42, sweep_index: int = 0) -> 
 class TestToyConfigs:
     """SPEC_VALIDATION §1: single vortex, antivortex, bound pair, uniform."""
 
-    def _make_vortex_field(self, L: int = 32) -> np.ndarray:
-        theta = np.zeros((L, L), dtype=np.float64)
-        cy, cx = L / 2 - 0.5, L / 2 - 0.5
-        for i in range(L):
-            for j in range(L):
-                dy = float(i) - cy
-                dx = float(j) - cx
-                dy -= L * round(dy / L)
-                dx -= L * round(dx / L)
-                theta[i, j] = math.atan2(dy, dx)
-        return theta
-
     def test_single_vortex(self):
         """§1.1: one +1 defect near centre."""
         L = 32
-        theta = self._make_vortex_field(L)
-        tokens = extract_vortices(theta, _prov(L=L))
+        theta = make_single_vortex_field(L)
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         cx, cy = L / 2, L / 2
         central = [
             t for t in tokens
@@ -93,8 +64,8 @@ class TestToyConfigs:
     def test_single_antivortex(self):
         """§1.2: one −1 defect near centre."""
         L = 32
-        theta = -self._make_vortex_field(L)
-        tokens = extract_vortices(theta, _prov(L=L))
+        theta = -make_single_vortex_field(L)
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         cx, cy = L / 2, L / 2
         central = [
             t for t in tokens
@@ -113,7 +84,7 @@ class TestToyConfigs:
         for i in range(L):
             for j in range(L):
                 theta[i, j] = math.atan2(i - cy, j - xv) - math.atan2(i - cy, j - xa)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert len(tokens) == 2
         charges = sorted(t["vortex"]["charge"] for t in tokens)
         assert charges == [-1, +1]
@@ -122,7 +93,7 @@ class TestToyConfigs:
         """§1.4: θ=0 → 0 tokens."""
         L = 32
         theta = np.zeros((L, L), dtype=np.float64)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert len(tokens) == 0
 
 
@@ -138,7 +109,7 @@ class TestNullTests:
         L = 32
         rng = np.random.default_rng(42)
         theta = rng.uniform(-np.pi, np.pi, size=(L, L))
-        tokens = extract_vortices(theta, _prov(L=L, T=5.0))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=5.0))
         rho = len(tokens) / (L * L)
         assert 0.3 <= rho <= 0.7, f"rho={rho:.3f}"
 
@@ -158,7 +129,7 @@ class TestNullTests:
         L = 32
         rng = np.random.default_rng(42)
         theta = rng.uniform(-np.pi, np.pi, size=(L, L))
-        prov = _prov(L=L, T=5.0)
+        prov = make_provenance(L=L, T=5.0)
         tokens = extract_vortices(theta, prov)
         vortices = [t for t in tokens if t["vortex"]["charge"] == +1]
         antivortices = [t for t in tokens if t["vortex"]["charge"] == -1]
@@ -184,21 +155,17 @@ class TestNullTests:
     def test_injected_pairs_recovered(self):
         """§2.2: 10 injected pairs recovered exactly."""
         L = 32
-        prov = _prov(L=L)
-
-        def _tok(vid, x, y, charge):
-            return {
-                "schema_version": "1.1.0", "token_type": "vortex",
-                "provenance": prov,
-                "vortex": {"id": vid, "x": x, "y": y, "charge": charge,
-                           "strength": 1.0, "confidence": 1.0},
-            }
+        prov = make_provenance(L=L, T=0.5)
 
         vortices, antivortices = [], []
         for i in range(10):
             sep = 1.0 + 0.3 * i
-            vortices.append(_tok(f"v{i}", 2.0 * i + 0.5, L / 2, +1))
-            antivortices.append(_tok(f"a{i}", 2.0 * i + 0.5 + sep, L / 2, -1))
+            vortices.append(
+                make_vortex_token(2.0 * i + 0.5, L / 2, +1, vortex_id=f"v{i}", provenance=prov)
+            )
+            antivortices.append(
+                make_vortex_token(2.0 * i + 0.5 + sep, L / 2, -1, vortex_id=f"a{i}", provenance=prov)
+            )
 
         result = pair_vortices(vortices, antivortices, L, provenance=prov)
         assert len(result["pairs"]) == 10
@@ -246,23 +213,18 @@ class TestFiniteSizeScaling:
 class TestNoiseRobustness:
     """SPEC_VALIDATION §4.1: perturb cold config, check count stability."""
 
-    def _cold_config(self, L=16, seed=42):
-        result = run_xy(L=L, T=0.3, N_equil=300, N_meas=100,
-                        N_thin=50, seed=seed)
-        return result["configs"][-1]
-
     def test_sigma_005(self):
         """σ=0.05 → count change < 10%."""
         L = 16
-        cfg = self._cold_config(L)
-        base = len(extract_vortices(cfg, _prov(L=L, T=0.3)))
+        cfg = cold_xy_config(L)
+        base = len(extract_vortices(cfg, make_provenance(L=L, T=0.3)))
 
         rng = np.random.default_rng(100)
         noisy = np.arctan2(
             np.sin(cfg + rng.normal(0, 0.05, cfg.shape)),
             np.cos(cfg + rng.normal(0, 0.05, cfg.shape)),
         )
-        noisy_count = len(extract_vortices(noisy, _prov(L=L, T=0.3)))
+        noisy_count = len(extract_vortices(noisy, make_provenance(L=L, T=0.3)))
         if base == 0:
             assert noisy_count <= 3
         else:
@@ -271,13 +233,13 @@ class TestNoiseRobustness:
     def test_sigma_010(self):
         """σ=0.10 → count change < 30%."""
         L = 16
-        cfg = self._cold_config(L)
-        base = len(extract_vortices(cfg, _prov(L=L, T=0.3)))
+        cfg = cold_xy_config(L)
+        base = len(extract_vortices(cfg, make_provenance(L=L, T=0.3)))
 
         rng = np.random.default_rng(101)
         noise = rng.normal(0, 0.10, cfg.shape)
         noisy = np.arctan2(np.sin(cfg + noise), np.cos(cfg + noise))
-        noisy_count = len(extract_vortices(noisy, _prov(L=L, T=0.3)))
+        noisy_count = len(extract_vortices(noisy, make_provenance(L=L, T=0.3)))
         if base == 0:
             assert noisy_count <= 10
         else:
@@ -297,21 +259,21 @@ class TestSchemaConsistency:
         result = run_xy(L=L, T=T, N_equil=100, N_meas=200,
                         N_thin=50, seed=42)
         cfg = result["configs"][-1]
-        prov = _prov(L=L, T=T)
+        prov = make_provenance(L=L, T=T)
         vtokens = extract_vortices(cfg, prov)
         for tok in vtokens:
-            _validate(tok)
+            validate_token(tok)
 
         vortices = [t for t in vtokens if t["vortex"]["charge"] == +1]
         antivortices = [t for t in vtokens if t["vortex"]["charge"] == -1]
         if vortices and antivortices:
             pr = pair_vortices(vortices, antivortices, L, provenance=prov)
             for ptok in pr["pairs"]:
-                _validate(ptok)
+                validate_token(ptok)
 
     def test_provenance_fields_present(self):
         L = 16
-        prov = _prov(L=L, T=1.0)
+        prov = make_provenance(L=L, T=1.0)
         rng = np.random.default_rng(42)
         theta2 = rng.uniform(-np.pi, np.pi, size=(L, L))
         tokens2 = extract_vortices(theta2, prov)
@@ -333,7 +295,7 @@ class TestRmaxSensitivity:
         result = run_xy(L=L, T=T, N_equil=200, N_meas=100,
                         N_thin=50, seed=42)
         cfg = result["configs"][-1]
-        prov = _prov(L=L, T=T)
+        prov = make_provenance(L=L, T=T)
         tokens = extract_vortices(cfg, prov)
         vortices = [t for t in tokens if t["vortex"]["charge"] == +1]
         antivortices = [t for t in tokens if t["vortex"]["charge"] == -1]

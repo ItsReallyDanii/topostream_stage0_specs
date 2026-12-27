@@ -23,35 +23,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from topostream.simulate.xy_numba import run_xy
-from topostream.extract.vortices import extract_vortices
+from tests.helpers import cold_xy_config, count_vortices
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _prov(L: int = 16, T: float = 0.5, seed: int = 42, sweep_index: int = 0) -> dict:
-    return {
-        "model": "XY",
-        "L": L,
-        "T": T,
-        "seed": seed,
-        "sweep_index": sweep_index,
-        "schema_version": "1.1.0",
-    }
-
-
-def _get_cold_config(L: int = 16, seed: int = 42) -> np.ndarray:
-    """Run a short MC at low T and return a converged config."""
-    result = run_xy(L=L, T=0.3, N_equil=300, N_meas=100, N_thin=50, seed=seed)
-    return result["configs"][-1]
-
-
-def _count_vortices(theta: np.ndarray, L: int, T: float = 0.3) -> int:
-    tokens = extract_vortices(theta, _prov(L=L, T=T))
-    return len(tokens)
-
 
 def _add_noise(theta: np.ndarray, sigma: float, seed: int = 99) -> np.ndarray:
     """Add Gaussian noise σ to spin angles (wrap back to [-π,π))."""
@@ -73,16 +50,16 @@ class TestSpinPerturbation:
 
     @pytest.fixture(scope="class")
     def cold_config(self):
-        return _get_cold_config(self.L, seed=42)
+        return cold_xy_config(self.L, seed=42)
 
     @pytest.fixture(scope="class")
     def baseline_count(self, cold_config):
-        return _count_vortices(cold_config, self.L)
+        return count_vortices(cold_config, L=self.L, T=0.3)
 
     def test_sigma_005_count_change_lt_10pct(self, cold_config, baseline_count):
         """σ=0.05: vortex count change < 10%."""
         noisy = _add_noise(cold_config, sigma=0.05, seed=100)
-        noisy_count = _count_vortices(noisy, self.L)
+        noisy_count = count_vortices(noisy, L=self.L, T=0.3)
         if baseline_count == 0:
             # Cold config has 0 vortices; noisy should still have very few
             assert noisy_count <= 3, (
@@ -98,7 +75,7 @@ class TestSpinPerturbation:
     def test_sigma_010_count_change_lt_30pct(self, cold_config, baseline_count):
         """σ=0.10: vortex count change < 30%."""
         noisy = _add_noise(cold_config, sigma=0.10, seed=101)
-        noisy_count = _count_vortices(noisy, self.L)
+        noisy_count = count_vortices(noisy, L=self.L, T=0.3)
         if baseline_count == 0:
             assert noisy_count <= 10, (
                 f"σ=0.10: from 0 baseline, got {noisy_count} vortices"
@@ -113,7 +90,7 @@ class TestSpinPerturbation:
     def test_sigma_020_still_finite(self, cold_config):
         """σ=0.20: vortex count may grow but must remain finite and plausible."""
         noisy = _add_noise(cold_config, sigma=0.20, seed=102)
-        noisy_count = _count_vortices(noisy, self.L)
+        noisy_count = count_vortices(noisy, L=self.L, T=0.3)
         max_plaquettes = (self.L) * (self.L)
         assert 0 <= noisy_count <= max_plaquettes, (
             f"σ=0.20: implausible count {noisy_count}"

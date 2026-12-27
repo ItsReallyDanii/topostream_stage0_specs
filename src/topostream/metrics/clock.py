@@ -25,7 +25,6 @@ Angle histogram (SPEC_FORMULAE §3):
 from __future__ import annotations
 
 import math
-from typing import Optional
 
 import numpy as np
 
@@ -157,8 +156,8 @@ def compute_clock6_order(theta: np.ndarray) -> float:
 
 def label_regime(
     T: float,
-    T1: Optional[float] = None,
-    T2: Optional[float] = None,
+    T1: float | None = None,
+    T2: float | None = None,
 ) -> str:
     """Classify temperature into one of the three q=6 clock-model regimes.
 

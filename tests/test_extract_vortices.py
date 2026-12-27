@@ -13,77 +13,22 @@ Run with:
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 
-import jsonschema
 import numpy as np
 import pytest
 
 from topostream.extract.vortices import extract_vortices, _wrap
+from topostream.io.schema_validate import validate_token
+from tests.helpers import make_provenance, make_single_vortex_field
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
 # ---------------------------------------------------------------------------
 
-SCHEMA_PATH = (
-    Path(__file__).parent.parent / "schemas" / "topology_event_stream.schema.json"
-)
-
-with SCHEMA_PATH.open() as _f:
-    _SCHEMA = json.load(_f)
-
-
-def _prov(L: int = 32, T: float = 0.5, seed: int = 42, sweep_index: int = 0) -> dict:
-    """Minimal schema-compliant provenance block."""
-    return {
-        "model": "XY",
-        "L": L,
-        "T": T,
-        "seed": seed,
-        "sweep_index": sweep_index,
-        "schema_version": "1.1.0",
-    }
-
-
-def _validate_tokens(tokens: list[dict]) -> None:
-    """Assert every token validates against the canonical schema."""
-    for tok in tokens:
-        jsonschema.validate(tok, _SCHEMA)
-
-
-def _make_single_vortex_field(L: int = 32) -> np.ndarray:
-    """Lattice vortex field with vortex at plaquette centre (L/2-0.5, L/2-0.5).
-
-    Implements SPEC_VALIDATION §1.1: the spec's construction
-    ``θ(x,y) = arctan2(y − L/2, x − L/2)`` placed at the centre of the
-    lattice.  We use the minimum-image convention to locate the nearest
-    image of the vortex core, which keeps the branch cut localised.
-
-    Note on PBC topology: on a flat torus the net Pontryagin charge must
-    equal zero, so a single vortex always comes with boundary-image
-    antivortices.  The spec assertion "exactly 1 vortex" refers to the
-    central / dominant defect, not to the total token count.
-    """
-    theta = np.zeros((L, L), dtype=np.float64)
-    # Place core at plaquette centre so only one plaquette has full winding.
-    cy = L / 2 - 0.5
-    cx = L / 2 - 0.5
-    for i in range(L):
-        for j in range(L):
-            dy = float(i) - cy
-            dx = float(j) - cx
-            # Minimum-image wrapping — keeps branch cut to one side of lattice.
-            dy -= L * round(dy / L)
-            dx -= L * round(dx / L)
-            theta[i, j] = math.atan2(dy, dx)
-    return theta
-
-
 def _make_single_antivortex_field(L: int = 32) -> np.ndarray:
     """θ(x,y) = −arctan2(y − L/2, x − L/2)  — SPEC_VALIDATION §1.2."""
-    return -_make_single_vortex_field(L)
+    return -make_single_vortex_field(L)
 
 
 # ---------------------------------------------------------------------------
@@ -195,15 +140,16 @@ class TestSingleVortex:
     def test_central_vortex_gate(self):
         """Central Defect Detection Gate: charge=+1, pos within 1.5, strength in [0.9,1.1]."""
         L = 32
-        theta = _make_single_vortex_field(L)
-        tokens = extract_vortices(theta, _prov(L=L))
+        theta = make_single_vortex_field(L)
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         # _gate_central_defect raises AssertionError with diagnostics on any failure.
         _gate_central_defect(tokens, L, charge=+1)
 
     def test_schema_valid(self):
-        theta = _make_single_vortex_field(32)
-        tokens = extract_vortices(theta, _prov())
-        _validate_tokens(tokens)
+        theta = make_single_vortex_field(32)
+        tokens = extract_vortices(theta, make_provenance(L=32, T=0.5))
+        for tok in tokens:
+            validate_token(tok)
 
 
 # ---------------------------------------------------------------------------
@@ -226,13 +172,14 @@ class TestSingleAntivortex:
         """Central Defect Detection Gate: charge=-1, pos within 1.5, strength in [0.9,1.1]."""
         L = 32
         theta = _make_single_antivortex_field(L)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         _gate_central_defect(tokens, L, charge=-1)
 
     def test_schema_valid(self):
         theta = _make_single_antivortex_field(32)
-        tokens = extract_vortices(theta, _prov())
-        _validate_tokens(tokens)
+        tokens = extract_vortices(theta, make_provenance(L=32, T=0.5))
+        for tok in tokens:
+            validate_token(tok)
 
 
 # ---------------------------------------------------------------------------
@@ -243,27 +190,28 @@ class TestBoundPair:
     def test_token_count(self):
         L = 32
         theta = _make_bound_pair_field(L, d=4.0)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert len(tokens) == 2, f"Expected 2 tokens, got {len(tokens)}"
 
     def test_charges_pm1(self):
         L = 32
         theta = _make_bound_pair_field(L, d=4.0)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         charges = sorted(t["vortex"]["charge"] for t in tokens)
         assert charges == [-1, +1]
 
     def test_schema_valid(self):
         L = 32
         theta = _make_bound_pair_field(L, d=4.0)
-        tokens = extract_vortices(theta, _prov(L=L))
-        _validate_tokens(tokens)
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
+        for tok in tokens:
+            validate_token(tok)
 
     def test_separation_in_range(self):
         """Pair separation should be in [3.5, 4.5] per SPEC_VALIDATION §1.3."""
         L = 32
         theta = _make_bound_pair_field(L, d=4.0)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         # Two tokens; compute their separation
         pos = [(t["vortex"]["x"], t["vortex"]["y"]) for t in tokens]
         dx = pos[0][0] - pos[1][0]
@@ -283,20 +231,20 @@ class TestUniformField:
     def test_no_vortices(self):
         L = 32
         theta = np.zeros((L, L), dtype=np.float64)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert len(tokens) == 0, f"Expected 0 tokens, got {len(tokens)}"
 
     def test_constant_nonzero_no_vortices(self):
         """Any constant angle field should be vortex-free."""
         L = 16
         theta = np.full((L, L), math.pi / 4, dtype=np.float64)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert len(tokens) == 0
 
     def test_schema_valid(self):
         # Empty list is trivially valid; no tokens to check
         theta = np.zeros((32, 32), dtype=np.float64)
-        tokens = extract_vortices(theta, _prov())
+        tokens = extract_vortices(theta, make_provenance(L=32, T=0.5))
         assert tokens == []
 
 
@@ -320,7 +268,7 @@ class TestRandomField:
         rng = np.random.default_rng(seed=42)
         L = 32
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
-        tokens = extract_vortices(theta, _prov(L=L, T=5.0))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=5.0))
         assert len(tokens) > 0, (
             "Expected at least one vortex token for a hot random field; "
             f"got {len(tokens)}.  This indicates the extractor is broken."
@@ -331,15 +279,16 @@ class TestRandomField:
         rng = np.random.default_rng(seed=43)
         L = 32
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
-        tokens = extract_vortices(theta, _prov(L=L, T=5.0))
-        _validate_tokens(tokens)
+        tokens = extract_vortices(theta, make_provenance(L=L, T=5.0))
+        for tok in tokens:
+            validate_token(tok)
 
     def test_hot_field_density_plausible(self):
         """Vortex density for hot random field should be in rough range [0.3, 0.7]."""
         rng = np.random.default_rng(seed=44)
         L = 32
         theta = rng.uniform(-math.pi, math.pi, size=(L, L))
-        tokens = extract_vortices(theta, _prov(L=L, T=5.0))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=5.0))
         rho = len(tokens) / (L * L)
         assert 0.3 <= rho <= 0.7, (
             f"Hot-field vortex density rho={rho:.3f} outside expected [0.3, 0.7]; "
@@ -385,17 +334,17 @@ class TestInputValidation:
     def test_l_too_small_raises(self):
         theta = np.zeros((4, 4))
         with pytest.raises(ValueError, match="L must be"):
-            extract_vortices(theta, _prov(L=4))
+            extract_vortices(theta, make_provenance(L=4, T=0.5))
 
     def test_non_square_raises(self):
         theta = np.zeros((16, 32))
         with pytest.raises(ValueError, match="square"):
-            extract_vortices(theta, _prov(L=16))
+            extract_vortices(theta, make_provenance(L=16, T=0.5))
 
     def test_3d_raises(self):
         theta = np.zeros((16, 16, 2))
         with pytest.raises(ValueError, match="2-D"):
-            extract_vortices(theta, _prov(L=16))
+            extract_vortices(theta, make_provenance(L=16, T=0.5))
 
 
 # ---------------------------------------------------------------------------
@@ -410,13 +359,13 @@ class TestNanHandling:
         theta = np.zeros((L, L), dtype=np.float64)
         theta[0, 0] = np.nan
         # Should not raise; a uniform field with some NaN → 0 vortex tokens
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert isinstance(tokens, list)
 
     def test_all_nan_returns_empty(self):
         L = 16
         theta = np.full((L, L), np.nan)
-        tokens = extract_vortices(theta, _prov(L=L))
+        tokens = extract_vortices(theta, make_provenance(L=L, T=0.5))
         assert tokens == []
 
 
@@ -428,8 +377,8 @@ class TestTokenFields:
     """Every token must carry the exact fields the schema requires."""
 
     def test_required_top_level_keys(self):
-        theta = _make_single_vortex_field(16)
-        tokens = extract_vortices(theta, _prov(L=16))
+        theta = make_single_vortex_field(16)
+        tokens = extract_vortices(theta, make_provenance(L=16, T=0.5))
         for tok in tokens:
             assert "schema_version" in tok
             assert "token_type" in tok
@@ -437,8 +386,8 @@ class TestTokenFields:
             assert tok["token_type"] == "vortex"
 
     def test_required_vortex_keys(self):
-        theta = _make_single_vortex_field(16)
-        tokens = extract_vortices(theta, _prov(L=16))
+        theta = make_single_vortex_field(16)
+        tokens = extract_vortices(theta, make_provenance(L=16, T=0.5))
         for tok in tokens:
             v = tok["vortex"]
             for key in ("id", "x", "y", "charge", "strength", "confidence"):
@@ -446,10 +395,215 @@ class TestTokenFields:
 
     def test_provenance_passthrough(self):
         """Provenance dict supplied by caller must appear unmodified in token."""
-        prov = _prov(L=16, T=0.75, seed=99, sweep_index=7)
-        theta = _make_single_vortex_field(16)
+        prov = make_provenance(L=16, T=0.75, seed=99, sweep_index=7)
+        theta = make_single_vortex_field(16)
         tokens = extract_vortices(theta, prov)
         for tok in tokens:
             assert tok["provenance"]["seed"] == 99
             assert tok["provenance"]["sweep_index"] == 7
             assert tok["provenance"]["T"] == 0.75
+
+
+# ---------------------------------------------------------------------------
+# Vectorized parity and performance regression tests
+# ---------------------------------------------------------------------------
+
+def _scalar_reference_extract_vortices(
+    theta: np.ndarray, provenance: dict
+) -> tuple[list[dict], int, list[tuple[int, int]]]:
+    """Scalar plaquette-loop reference implementation for bit-exact parity checks."""
+    from topostream.extract.vortices import (
+        _CHARGE_TOL,
+        _TWO_PI,
+        _make_vortex_token,
+        _validate_theta,
+    )
+
+    theta = np.asarray(theta, dtype=np.float64)
+    _validate_theta(theta)
+    L = theta.shape[0]
+    tokens: list[dict] = []
+    nan_skips = 0
+    bad_coords: list[tuple[int, int]] = []
+
+    for i in range(L):
+        for j in range(L):
+            A = theta[i, j]
+            B = theta[i, (j + 1) % L]
+            C = theta[(i + 1) % L, (j + 1) % L]
+            D = theta[(i + 1) % L, j]
+
+            if np.isnan(A) or np.isnan(B) or np.isnan(C) or np.isnan(D):
+                nan_skips += 1
+                continue
+
+            dAB = _wrap(B - A)
+            dBC = _wrap(C - B)
+            dCD = _wrap(D - C)
+            dDA = _wrap(A - D)
+
+            W_raw = (dAB + dBC + dCD + dDA) / _TWO_PI
+            charge = int(round(W_raw))
+
+            if abs(W_raw - charge) > _CHARGE_TOL:
+                bad_coords.append((i, j))
+                continue
+
+            if charge == 0:
+                continue
+
+            tokens.append(
+                _make_vortex_token(
+                    x=j + 0.5,
+                    y=i + 0.5,
+                    charge=charge,
+                    strength=abs(W_raw),
+                    provenance=provenance,
+                    row=i,
+                    col=j,
+                )
+            )
+    return tokens, nan_skips, bad_coords
+
+
+class TestVectorizedParityAndPerformance:
+    """Verify bit-exact parity with the scalar loop and vectorized speedup."""
+
+    @pytest.mark.parametrize("L", [16, 32, 64])
+    def test_clean_random_grid_bit_exact_parity(self, L: int):
+        rng = np.random.default_rng(seed=42 + L)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        prov = make_provenance(L=L, T=2.0, seed=42)
+
+        ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
+        vec_tokens = extract_vortices(theta, prov)
+
+        assert vec_tokens == ref_tokens
+
+    def test_nan_masked_grid_bit_exact_parity_no_warnings(self, caplog):
+        import logging
+        import warnings
+
+        L = 64
+        rng = np.random.default_rng(seed=43)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        nan_sites = rng.random(size=(L, L)) < 0.10
+        theta[nan_sites] = np.nan
+        prov = make_provenance(L=L, T=2.0, seed=43)
+
+        ref_tokens, ref_nan_skips, _ = _scalar_reference_extract_vortices(theta, prov)
+        assert ref_nan_skips > 0
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            with caplog.at_level(logging.INFO, logger="topostream.extract.vortices"):
+                vec_tokens = extract_vortices(theta, prov)
+
+        assert caught == [], f"Unexpected RuntimeWarnings: {[str(w.message) for w in caught]}"
+        assert vec_tokens == ref_tokens
+        assert any(
+            f"Skipped {ref_nan_skips} NaN-corner plaquettes." in rec.message
+            for rec in caplog.records
+        )
+
+    def test_non_integer_winding_parity_and_warnings(self, monkeypatch, caplog):
+        import logging
+        import topostream.extract.vortices as vortices_mod
+
+        L = 16
+        rng = np.random.default_rng(seed=44)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        theta[2, 3] = np.nan
+        prov = make_provenance(L=L, T=2.0, seed=44)
+
+        # Inject a slight perturbation into _wrap to create deterministic non-integer
+        # winding numbers without altering the normative _wrap implementation.
+        orig_wrap = vortices_mod._wrap
+
+        def _perturbed_wrap(dtheta):
+            return orig_wrap(dtheta) + 0.05
+
+        monkeypatch.setattr(vortices_mod, "_wrap", _perturbed_wrap)
+
+        # Scalar reference using the same perturbed wrap
+        ref_tokens: list[dict] = []
+        ref_bad_coords: list[tuple[int, int]] = []
+        for i in range(L):
+            for j in range(L):
+                A = theta[i, j]
+                B = theta[i, (j + 1) % L]
+                C = theta[(i + 1) % L, (j + 1) % L]
+                D = theta[(i + 1) % L, j]
+                if np.isnan(A) or np.isnan(B) or np.isnan(C) or np.isnan(D):
+                    continue
+                W_raw = (
+                    _perturbed_wrap(B - A)
+                    + _perturbed_wrap(C - B)
+                    + _perturbed_wrap(D - C)
+                    + _perturbed_wrap(A - D)
+                ) / vortices_mod._TWO_PI
+                charge = int(round(W_raw))
+                if abs(W_raw - charge) > vortices_mod._CHARGE_TOL:
+                    ref_bad_coords.append((i, j))
+                    continue
+                if charge != 0:
+                    ref_tokens.append(
+                        vortices_mod._make_vortex_token(
+                            x=j + 0.5,
+                            y=i + 0.5,
+                            charge=charge,
+                            strength=abs(W_raw),
+                            provenance=prov,
+                            row=i,
+                            col=j,
+                        )
+                    )
+
+        assert len(ref_bad_coords) > 0
+
+        with caplog.at_level(logging.INFO, logger="topostream.extract.vortices"):
+            vec_tokens = extract_vortices(theta, prov)
+
+        assert vec_tokens == ref_tokens
+        warn_records = [
+            rec.message
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING and "Non-integer winding" in rec.message
+        ]
+        assert len(warn_records) == len(ref_bad_coords)
+        for msg, (i, j) in zip(warn_records, ref_bad_coords):
+            assert f"at plaquette ({i}, {j}); skipping." in msg
+        assert any(
+            f"Skipped {len(ref_bad_coords)} non-integer winding plaquettes." in rec.message
+            for rec in caplog.records
+        )
+
+    def test_vectorized_speedup_L64(self):
+        import time
+
+        L = 64
+        rng = np.random.default_rng(seed=45)
+        theta = rng.uniform(-math.pi, math.pi, size=(L, L))
+        prov = make_provenance(L=L, T=2.0, seed=45)
+
+        # Warm-up
+        extract_vortices(theta, prov)
+        _scalar_reference_extract_vortices(theta, prov)
+
+        n_runs = 5
+        t0 = time.perf_counter()
+        for _ in range(n_runs):
+            ref_tokens, _, _ = _scalar_reference_extract_vortices(theta, prov)
+        scalar_time = (time.perf_counter() - t0) / n_runs
+
+        t0 = time.perf_counter()
+        for _ in range(n_runs):
+            vec_tokens = extract_vortices(theta, prov)
+        vec_time = (time.perf_counter() - t0) / n_runs
+
+        assert vec_tokens == ref_tokens
+        speedup = scalar_time / vec_time
+        assert speedup >= 4.0, (
+            f"Expected >= 4.0x speedup on L=64 grid, got {speedup:.2f}x "
+            f"(scalar={scalar_time*1e3:.2f} ms, vec={vec_time*1e3:.2f} ms)"
+        )

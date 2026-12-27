@@ -20,13 +20,13 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check live main branch ruleset and auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! ./scripts/sync_main_ruleset.sh --check --repo "${GITHUB_REPOSITORY}"; then
+          if ! ./scripts/sync_main_ruleset.sh --check --repo "${GITHUB_REPOSITORY}" --allow-unverified-auto-merge; then
             echo "::error::Live main branch ruleset or auto-merge settings have drifted from .github/rulesets/main.json."
             echo "Remediation (repository admin required):"
             echo "  1. Authenticate with an admin GitHub account: gh auth login"

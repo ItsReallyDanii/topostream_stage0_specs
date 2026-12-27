@@ -81,18 +81,35 @@ def pair_vortices(
         return _empty_result(vortices, antivortices)
 
     # ----- step 1: build cost matrix (SPEC_ALGORITHMS §2.1) -----
-    cost = np.empty((n_v, n_a), dtype=np.float64)
-    for i, v_tok in enumerate(vortices):
-        v = v_tok["vortex"]
-        for j, a_tok in enumerate(antivortices):
-            a = a_tok["vortex"]
-            cost[i, j] = minimum_image_distance(
-                v["x"], v["y"], a["x"], a["y"], L,
-            )
+    vx = np.fromiter(
+        (v_tok["vortex"]["x"] for v_tok in vortices),
+        dtype=np.float64,
+        count=n_v,
+    )
+    vy = np.fromiter(
+        (v_tok["vortex"]["y"] for v_tok in vortices),
+        dtype=np.float64,
+        count=n_v,
+    )
+    ax = np.fromiter(
+        (a_tok["vortex"]["x"] for a_tok in antivortices),
+        dtype=np.float64,
+        count=n_a,
+    )
+    ay = np.fromiter(
+        (a_tok["vortex"]["y"] for a_tok in antivortices),
+        dtype=np.float64,
+        count=n_a,
+    )
+
+    dx = np.abs(vx[:, None] - ax[None, :])
+    dy = np.abs(vy[:, None] - ay[None, :])
+    rx = np.minimum(dx, L - dx)
+    ry = np.minimum(dy, L - dy)
+    cost = np.sqrt(rx * rx + ry * ry)
 
     # ----- step 2: mask beyond r_max (SPEC_ALGORITHMS §2.2) -----
-    cost_masked = cost.copy()
-    cost_masked[cost > r_max] = _INF_COST
+    cost_masked = np.where(cost > r_max, _INF_COST, cost)
 
     # ----- step 3: solve (SPEC_ALGORITHMS §2.3) -----
     row_ind, col_ind = linear_sum_assignment(cost_masked)

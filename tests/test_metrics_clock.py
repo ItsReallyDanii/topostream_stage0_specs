@@ -30,20 +30,12 @@ from topostream.metrics.clock import (
     compute_angle_histogram,
     label_regime,
 )
+from tests.helpers import random_field, uniform_field
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _uniform_field(L: int = 32, angle: float = 0.0) -> np.ndarray:
-    return np.full((L, L), angle, dtype=np.float64)
-
-
-def _random_field(L: int = 32, seed: int = 42) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    return rng.uniform(-math.pi, math.pi, size=(L, L))
-
 
 def _six_state_field(L: int = 32, seed: int = 42) -> np.ndarray:
     """Each site randomly assigned one of the 6 clock states k·π/3,
@@ -65,17 +57,17 @@ class TestPsi6:
 
     def test_uniform_zero_psi6_is_one(self):
         """θ = 0 everywhere → exp(6i·0)=1 → ψ₆ = 1.0."""
-        psi = compute_psi6(_uniform_field(32, 0.0))
+        psi = compute_psi6(uniform_field(32, 0.0))
         assert abs(psi) == pytest.approx(1.0, abs=1e-12)
 
     def test_uniform_pi_over_3_psi6_is_one(self):
         """θ = π/3 everywhere → exp(6i·π/3) = exp(2πi) = 1 → |ψ₆| = 1."""
-        psi = compute_psi6(_uniform_field(32, math.pi / 3))
+        psi = compute_psi6(uniform_field(32, math.pi / 3))
         assert abs(psi) == pytest.approx(1.0, abs=1e-10)
 
     def test_random_field_low_psi6(self):
         """Random iid θ → |ψ₆| ≈ 0  (< 0.1 with high probability for L=32)."""
-        psi = compute_psi6(_random_field(32, seed=42))
+        psi = compute_psi6(random_field(32, seed=42))
         assert abs(psi) < 0.1, f"|ψ₆| = {abs(psi):.4f}, expected < 0.1"
 
     def test_six_state_high_psi6(self):
@@ -92,7 +84,7 @@ class TestPsi6:
         assert abs(psi) == pytest.approx(1.0, abs=1e-10)
 
     def test_returns_complex(self):
-        psi = compute_psi6(_uniform_field(16))
+        psi = compute_psi6(uniform_field(16))
         assert isinstance(psi, complex)
 
     def test_non_square_raises(self):
@@ -108,18 +100,18 @@ class TestAngleHistogram:
     """Gate: histogram shape and 6-peak structure."""
 
     def test_returns_correct_shapes(self):
-        centers, counts = compute_angle_histogram(_uniform_field(16), n_bins=36)
+        centers, counts = compute_angle_histogram(uniform_field(16), n_bins=36)
         assert centers.shape == (36,)
         assert counts.shape == (36,)
 
     def test_total_counts_equals_sites(self):
         L = 16
-        _, counts = compute_angle_histogram(_uniform_field(L), n_bins=36)
+        _, counts = compute_angle_histogram(uniform_field(L), n_bins=36)
         assert counts.sum() == L * L
 
     def test_uniform_one_peak(self):
         """Uniform θ=0 → all counts in a single bin."""
-        _, counts = compute_angle_histogram(_uniform_field(32, 0.0), n_bins=36)
+        _, counts = compute_angle_histogram(uniform_field(32, 0.0), n_bins=36)
         assert counts.max() == 32 * 32
         assert np.count_nonzero(counts) == 1
 
@@ -138,12 +130,12 @@ class TestAngleHistogram:
 
     def test_random_field_broadly_distributed(self):
         """Random field should fill many bins (broad distribution)."""
-        _, counts = compute_angle_histogram(_random_field(32), n_bins=36)
+        _, counts = compute_angle_histogram(random_field(32), n_bins=36)
         # At least 30 of 36 bins should be non-empty for 1024 random points
         assert np.count_nonzero(counts) >= 30
 
     def test_custom_n_bins(self):
-        centers, counts = compute_angle_histogram(_uniform_field(16), n_bins=72)
+        centers, counts = compute_angle_histogram(uniform_field(16), n_bins=72)
         assert centers.shape == (72,)
         assert counts.shape == (72,)
 
@@ -188,13 +180,13 @@ class TestRegimeLabeling:
 
 class TestClockDeterminism:
     def test_psi6_deterministic(self):
-        theta = _random_field(16, seed=77)
+        theta = random_field(16, seed=77)
         p1 = compute_psi6(theta)
         p2 = compute_psi6(theta)
         assert p1 == p2
 
     def test_histogram_deterministic(self):
-        theta = _random_field(16, seed=77)
+        theta = random_field(16, seed=77)
         c1, h1 = compute_angle_histogram(theta)
         c2, h2 = compute_angle_histogram(theta)
         np.testing.assert_array_equal(c1, c2)

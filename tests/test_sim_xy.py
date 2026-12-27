@@ -24,16 +24,19 @@ import numba
 import numpy as np
 import pytest
 
+from topostream.simulate._mc_common import (
+    _run_xy_sweeps,
+    _total_energy,
+)
 from topostream.simulate.xy_numba import (
     run_xy,
     init_config,
     metropolis_sweep,
     _metropolis_sweep,
-    _total_energy,
-    _run_xy_sweeps,
     _make_rng_state,
     _STEP_SIZE,
 )
+from tests.helpers import reference_bond_energy_per_spin
 
 
 # ---------------------------------------------------------------------------
@@ -286,21 +289,13 @@ class TestThermalization:
 # 8. Cached-trig equivalence, edge cases, and speedup regression
 # ---------------------------------------------------------------------------
 
-def _direct_bond_energy_per_spin(theta: np.ndarray, J: float = 1.0) -> float:
-    """Direct bond-sum energy per spin matching _metropolis_sweep."""
-    L = theta.shape[0]
-    e_right = np.cos(theta - np.roll(theta, -1, axis=1))
-    e_down = np.cos(theta - np.roll(theta, -1, axis=0))
-    return float(-J * np.sum(e_right + e_down) / (L * L))
-
-
 class TestCachedTrigEquivalenceAndRegression:
     def test_matches_direct_bond_energy_within_1e12(self):
         """Incremental energy trace matches direct bond-sum energy within 1e-12."""
         L, T, J = 16, 0.9, 1.0
         result = run_xy(L=L, T=T, J=J, N_equil=50, N_meas=200, N_thin=1, seed=42)
         for cfg, e_inc in zip(result["configs"], result["energy_per_spin"]):
-            e_direct = _direct_bond_energy_per_spin(cfg, J=J)
+            e_direct = reference_bond_energy_per_spin(cfg, J=J)
             assert abs(e_inc - e_direct) <= 1e-12, (
                 f"Incremental energy {e_inc} differs from direct {e_direct} "
                 f"by {abs(e_inc - e_direct):.3e}"
@@ -341,7 +336,7 @@ class TestCachedTrigEquivalenceAndRegression:
         assert len(result["configs"]) == 25
         assert len(result["energy_per_spin"]) == 25
         for cfg, e_inc in zip(result["configs"], result["energy_per_spin"]):
-            assert abs(e_inc - _direct_bond_energy_per_spin(cfg)) <= 1e-12
+            assert abs(e_inc - reference_bond_energy_per_spin(cfg)) <= 1e-12
 
     def test_edge_case_thin_greater_than_meas(self):
         """N_thin > N_meas captures only sweep 0 and records all N_meas energies."""
@@ -350,7 +345,7 @@ class TestCachedTrigEquivalenceAndRegression:
         assert len(result["energy_per_spin"]) == 12
         assert abs(
             result["energy_per_spin"][0]
-            - _direct_bond_energy_per_spin(result["configs"][0])
+            - reference_bond_energy_per_spin(result["configs"][0])
         ) <= 1e-12
 
     def test_edge_case_meas_not_divisible_by_thin(self):
@@ -362,7 +357,7 @@ class TestCachedTrigEquivalenceAndRegression:
         for idx, sweep_idx in enumerate((0, 10, 20)):
             assert abs(
                 result["energy_per_spin"][sweep_idx]
-                - _direct_bond_energy_per_spin(result["configs"][idx])
+                - reference_bond_energy_per_spin(result["configs"][idx])
             ) <= 1e-12
 
     def test_edge_case_zero_meas_raises_no_configs(self):

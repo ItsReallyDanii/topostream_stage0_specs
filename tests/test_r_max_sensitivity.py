@@ -26,26 +26,16 @@ import pytest
 from topostream.simulate.xy_numba import run_xy
 from topostream.extract.vortices import extract_vortices
 from topostream.extract.pairing import pair_vortices
+from tests.helpers import make_provenance
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _prov(L: int, T: float, seed: int = 42, sweep_index: int = 0) -> dict:
-    return {
-        "model": "XY",
-        "L": L,
-        "T": T,
-        "seed": seed,
-        "sweep_index": sweep_index,
-        "schema_version": "1.1.0",
-    }
-
-
 def _extract_and_pair(theta: np.ndarray, L: int, T: float, r_max: float) -> float:
     """Extract vortices, run pairing at given r_max, return f_paired."""
-    prov = _prov(L=L, T=T)
+    prov = make_provenance(L=L, T=T)
     tokens = extract_vortices(theta, prov)
     vortices = [t for t in tokens if t["vortex"]["charge"] == +1]
     antivortices = [t for t in tokens if t["vortex"]["charge"] == -1]
